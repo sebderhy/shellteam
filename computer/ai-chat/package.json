@@ -5,7 +5,7 @@
   "dependencies": {
     "monaco-editor": "0.52.2",
     "node-pty": "^1.0.0",
-    "ws": "^8.21.0"
+    "ws": "^8.23.0"
   },
   "scripts": {
     "test": "node --test 'test/*.test.mjs'"
