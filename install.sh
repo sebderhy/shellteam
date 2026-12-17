@@ -1135,7 +1135,8 @@ MIME="$(find_mime "$NGINX")" || die "nginx's mime.types not found next to $NGINX
 # A hand-placed nginx is remembered, so re-runs (the nightly update) find it.
 [ -z "${NGINX_BIN:-}" ]  || set_env NGINX_BIN "$NGINX"
 [ -z "${NGINX_MIME:-}" ] || set_env NGINX_MIME "$MIME"
-[ -n "${XDG_RUNTIME_DIR:-}" ] || export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+[ -n "${XDG_RUNTIME_DIR:-}" ] || XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export XDG_RUNTIME_DIR
 FILES_SOCKET="$XDG_RUNTIME_DIR/shellteam/files.sock"
 
 # ── 9. State dirs ─────────────────────────────────────────────────────────────

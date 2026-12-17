@@ -5,6 +5,16 @@ All notable changes to ShellTeam are documented here. Format:
 
 ## [Unreleased]
 
+## [0.1.70] - 2026-12-17
+
+### Security
+- **The cockpit's WebSocket library is updated** (ws 8.23). The previous version
+  could be made to use unbounded memory by a connection that kept asking for
+  replies.
+
+### Fixed
+- **The installer passes ShellCheck again.**
+
 ## [0.1.69] - 2026-12-17
 
 ### Added

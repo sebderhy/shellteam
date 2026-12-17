@@ -38,13 +38,18 @@ no tab state written) rather than just a status code.
 
 ```bash
 uv sync --frozen --extra dev && uv run pip-audit
+(cd computer/ai-chat && npm audit --omit=dev --audit-level=high)
+git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
 ```
 
 Public CI runs the same audit, but only after the tag is pushed: v0.1.36 went
 out with urllib3 2.7.0 on the day three advisories against it were published,
 and needed v0.1.37 an hour later. Sync with `--extra dev` exactly as CI does:
 v0.1.43 passed a local audit of an environment without the dev extra while CI
-failed on filelock, which only the dev tools pull in (v0.1.44).
+failed on filelock, which only the dev tools pull in (v0.1.44). The last two
+lines are the other CI jobs that run only after the tag: v0.1.69 went out with
+a ws advisory against the cockpit and a ShellCheck warning in `install.sh`, and
+needed v0.1.70 (SHE-247).
 
 ### Phone geometry
 
