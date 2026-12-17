@@ -8,7 +8,40 @@
   "background_color": "#0b0907",
   "theme_color": "#110f0d",
   "icons": [
-    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" }
-  ]
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ],
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "audio/*",
+            ".opus",
+            ".ogg",
+            ".m4a",
+            "image/*",
+            "video/*",
+            "application/pdf",
+            "text/*"
+          ]
+        }
+      ]
+    }
+  }
 }

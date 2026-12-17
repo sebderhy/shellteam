@@ -37,9 +37,9 @@ describe("agent registry — model routing", () => {
   });
 
   it("routes Codex model families", () => {
-    assert.equal(pickAgent("gpt-6-astra-max").id, "codex");
-    assert.equal(pickAgent("gpt-6.1-sol-ultra").id, "codex");
-    assert.equal(pickAgent("gpt-6.1-sol-max").id, "codex");
+    assert.equal(pickAgent("gpt-6.3-astra-max").id, "codex");
+    assert.equal(pickAgent("gpt-6.2-sol-ultra").id, "codex");
+    assert.equal(pickAgent("gpt-6.2-sol-max").id, "codex");
     assert.equal(pickAgent("gpt-6-luna-max").id, "codex");
     assert.equal(pickAgent("o1-preview").id, "codex");
     assert.equal(pickAgent("o3-mini").id, "codex");
@@ -102,12 +102,12 @@ describe("agent registry — terminal spawn", () => {
       { cmd: "claude", args: ["--dangerously-skip-permissions", "--model", "claude-opus-5", ...claudeLayerArgs(), "--resume", "abc"] },
     );
     assert.deepEqual(
-      terminalSpawn("gpt-6-astra-max"),
-      { cmd: "codex", args: ["--dangerously-bypass-approvals-and-sandbox", ...codexLayerArgs(), "-c", 'model_reasoning_effort="max"', "-m", "gpt-6-astra"] },
+      terminalSpawn("gpt-6.3-astra-max"),
+      { cmd: "codex", args: ["--dangerously-bypass-approvals-and-sandbox", ...codexLayerArgs(), "-c", 'model_reasoning_effort="max"', "-m", "gpt-6.3-astra"] },
     );
     assert.deepEqual(
-      terminalSpawn("gpt-6.1-sol-ultra"),
-      { cmd: "codex", args: ["--dangerously-bypass-approvals-and-sandbox", ...codexLayerArgs(), "-c", 'model_reasoning_effort="ultra"', "-m", "gpt-6.1-sol"] },
+      terminalSpawn("gpt-6.2-sol-ultra"),
+      { cmd: "codex", args: ["--dangerously-bypass-approvals-and-sandbox", ...codexLayerArgs(), "-c", 'model_reasoning_effort="ultra"', "-m", "gpt-6.2-sol"] },
     );
     assert.deepEqual(
       terminalSpawn("gpt-6-luna-max"),

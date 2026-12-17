@@ -153,6 +153,16 @@ def note_signin(kind: str, ip: str, ua: str | None) -> None:
                   f"{browser_of(ua)}. {_NOT_YOU}")
 
 
+def note_session_ending(ua: str | None, hard_expires: int) -> None:
+    """A sign-in in use is two days from its hard limit (SHE-237): say so
+    before it ends, once, so the owner is never signed out without warning."""
+    when = time.strftime("%a %d %b %H:%M UTC", time.gmtime(hard_expires))
+    record("session_ending", browser=browser_of(ua), ends=hard_expires)
+    _alert("ShellTeam: a sign-in ends soon",
+           f"Your sign-in on {browser_of(ua)} to {_domain()} reaches its time limit on {when}. "
+           "Open ShellTeam on that device and choose Sign in again (you will need OWNER_TOKEN).")
+
+
 def note_token_changed(revoked: int) -> None:
     record("token_changed", sessions_revoked=revoked)
     _alert("ShellTeam: master token changed",

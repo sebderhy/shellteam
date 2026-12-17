@@ -15,7 +15,8 @@ import { isIP } from "node:net";
  *
  * Two locks, both cheap:
  *  1. Host must be one of ours: loopback, a bare IP (tailnet), APP_DOMAIN or a
- *     subdomain of it, or EXTRA_MAIN_HOSTS. A rebound name never is.
+ *     subdomain of it, EXTRA_MAIN_HOSTS or SIBLING_PORT_HOSTS. A rebound name
+ *     never is.
  *  2. A browser `Origin`, when present on an upgrade or a state-changing
  *     request, must be the cockpit itself: the exact origin the request came
  *     to (direct use), or the cockpit's own `<owner>-<PORT>.APP_DOMAIN`
@@ -39,7 +40,9 @@ function appDomain() {
 }
 
 function extraHosts() {
-  return (process.env.EXTRA_MAIN_HOSTS || "")
+  // SIBLING_PORT_HOSTS: names with no wildcard DNS, where a browser reaches
+  // this port directly (a company VDI by short and full name, SHE-228).
+  return `${process.env.EXTRA_MAIN_HOSTS || ""},${process.env.SIBLING_PORT_HOSTS || ""}`
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);

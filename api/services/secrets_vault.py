@@ -316,12 +316,20 @@ def parse_mapping(specs: list[str]) -> dict[str, str]:
     return mapping
 
 
+SHELLTEAM_UNITS = frozenset({
+    "shellteam-api", "shellteam-ai-chat", "shellteam-nginx", "shellteam-update",
+    "shellteam-dream", "shellteam-security",
+})
+
+
 def check_unit(unit: str | None) -> str | None:
     if unit is None:
         return None
     if not UNIT_RE.match(unit):
         raise SecretsError("That is not a valid systemd unit name.")
-    if unit.startswith("shellteam-"):
+    # ShellTeam's own units (deploy/systemd): a rotation must never restart
+    # ShellTeam itself. Named exactly: an owner's service may share the prefix.
+    if unit.removesuffix(".service") in SHELLTEAM_UNITS:
         raise SecretsError("ShellTeam's own services are not app units; pick your app's unit.")
     return unit
 

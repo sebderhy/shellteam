@@ -25,11 +25,13 @@ function envFallback() {
     // a cockpit that only has SHELLTEAM_STT_TOKEN cannot reach /internal/ai/tts,
     // so promising it a speak button would be a lie the first time it was used.
     tts: !!process.env.ELEVENLABS_API_KEY && !!process.env.SHELLTEAM_AI_TOKEN,
+    // Only the control plane knows the modules: unknown means add nothing.
+    phoneReplies: false,
   };
 }
 
 /**
- * The current availability flags `{ pi, stt, tts }` — the cached
+ * The current availability flags `{ pi, stt, tts, phoneReplies }` — the cached
  * control-plane answer, or the process-env fallback before the first
  * successful fetch. Synchronous so status builders can call it inline.
  */
@@ -57,7 +59,7 @@ export async function refreshAiAvailability({ fetchImpl = fetch } = {}) {
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-    _cached = { pi: !!data.pi, stt: !!data.stt, tts: !!data.tts };
+    _cached = { pi: !!data.pi, stt: !!data.stt, tts: !!data.tts, phoneReplies: !!data.phone_replies };
     return _cached;
   } catch (err) {
     console.warn(

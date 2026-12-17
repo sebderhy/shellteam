@@ -164,6 +164,33 @@ async def set_auto_update(
     return {"mode": mode, "last": _read_update_state()}
 
 
+# ── Phone replies ────────────────────────────────────────────────────────────
+# SHE-238. Read at call time (feature_keys.phone_replies), and the cockpit polls
+# /internal/ai/status, so a flip applies within half a minute with no restart.
+
+
+class PhoneRepliesRequest(BaseModel):
+    on: bool
+
+
+def _phone_replies_state() -> dict:
+    return {"on": feature_keys.phone_replies(), "available": "persona" in config.MODULES}
+
+
+@router.get("/phone-replies")
+async def get_phone_replies(user: dict = Depends(get_current_user)) -> dict:
+    return _phone_replies_state()
+
+
+@router.post("/phone-replies")
+async def set_phone_replies(
+    body: PhoneRepliesRequest, user: dict = Depends(get_current_user)
+) -> dict:
+    feature_keys.persist("PHONE_REPLIES", "on" if body.on else "off")
+    log.info("PHONE_REPLIES set to %s via Settings", body.on)
+    return _phone_replies_state()
+
+
 # ── Dreaming engine ──────────────────────────────────────────────────────────
 # Which coding-agent CLI runs the nightly extraction (DREAM_ENGINE in .env).
 # The timer reads .env each run and dreaming.dream_engine() reads os.environ

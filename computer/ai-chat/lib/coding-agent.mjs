@@ -31,6 +31,12 @@ function descendantGroups(pid) {
   return groups;
 }
 
+/** The input of a sub-agent's "Agent" block: its first prompt line is the block's line. */
+export function subagentInput(prompt) {
+  const text = String(prompt ?? "");
+  return { description: text.split("\n").find((l) => l.trim())?.trim().slice(0, 120) || "Sub-agent", prompt: text };
+}
+
 /**
  * Abstract base class for coding agents.
  *
@@ -73,6 +79,35 @@ export class CodingAgent extends EventEmitter {
     // Has the CLI said anything since its process got this turn's message?
     // undefined = the adapter can't tell (a CLI that prints only at the end).
     this._turnHeard = undefined;
+    this._subagents = new Map();  // open sub-agent blocks: block id → { steps }
+  }
+
+  // --- Sub-agents ---
+  // One lifecycle for every CLI: the chat draws each sub-agent as one "Agent"
+  // tool block whose line says it is working (step N), then done. An adapter
+  // opens the block (tool_start named "Agent", or begin() after its own
+  // tool_start), counts its steps and closes it; the sub-agent's own messages
+  // and commands never reach the chat.
+
+  /** Track a sub-agent whose "Agent" tool block is already open. */
+  _subagentBegin(id) {
+    if (!this._subagents.has(id)) this._subagents.set(id, { steps: 0 });
+  }
+
+  /** The sub-agent took a step: the block's line counts it. */
+  _subagentStep(id) {
+    const tracked = this._subagents.get(id);
+    if (!tracked) return;
+    tracked.steps++;
+    this.emit("subagent_progress", { parent_id: id, step: tracked.steps });
+  }
+
+  /** The sub-agent finished: its block shows done. */
+  _subagentEnd(id) {
+    const tracked = this._subagents.get(id);
+    if (!tracked) return;
+    this._subagents.delete(id);
+    this.emit("subagent_done", { parent_id: id, steps: tracked.steps });
   }
 
   /** Start the agent process/query. */

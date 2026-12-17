@@ -30,7 +30,10 @@ function fail(name, reason) {
 /** Open a WS connection and return helpers. */
 function openWs() {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(WS_URL);
+    // The cockpit checks a credential on its own socket (SHE-226): present the
+    // box's internal secret, as the control plane does.
+    const secret = process.env.SHELLTEAM_AI_TOKEN;
+    const ws = new WebSocket(WS_URL, secret ? { headers: { "x-shellteam-internal": secret } } : undefined);
     const inbox = [];
     let waiters = [];
 

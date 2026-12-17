@@ -13,8 +13,11 @@ in-box tooling. Every login mints a random session here:
     (a copied store file logs nobody in);
   - the read-only files credential is ``f1.<id>.<HMAC(master, id)>``, so it
     lives and dies with its session;
-  - sessions expire (``SESSION_TTL_DAYS``, default 14) and can be revoked one
-    by one (log out) or all at once (log out everywhere);
+  - a session in use stays valid (SHE-237): it ends after ``SESSION_TTL_DAYS``
+    (default 14) WITHOUT use, or at a hard limit of ``SESSION_MAX_DAYS``
+    (default 90) from sign-in; two days before that limit the owner is told
+    once. Sessions can be revoked one by one (log out) or all at once (log out
+    everywhere);
   - the store is bound to the current master by an HMAC "epoch": rotating
     ``OWNER_TOKEN`` revokes every session when the API next starts
     (``reconcile_rotation``). Any other process whose token does not match the
@@ -43,7 +46,17 @@ from api.config import DATA_DIR, OWNER_ID
 
 log = logging.getLogger(__name__)
 
+# A session ends after SESSION_TTL without use, and at SESSION_MAX_TTL from
+# sign-in whatever the use (SHE-237: an absolute 14 days signed every device
+# out at once, twice a month). Use renews it at most once per _RENEW_EVERY so a
+# busy dashboard does not rewrite the store on every request.
 SESSION_TTL = int(float(os.environ.get("SESSION_TTL_DAYS", "14")) * 86400)
+SESSION_MAX_TTL = max(SESSION_TTL, int(float(os.environ.get("SESSION_MAX_DAYS", "90")) * 86400))
+# The browser keeps the cookie past the hard limit, so an ended sign-in can be
+# told "your sign-in expired" instead of being taken for a stranger.
+COOKIE_GRACE = 30 * 86400
+WARN_BEFORE = 2 * 86400
+_RENEW_EVERY = 3600
 
 _TOKEN_PREFIX = "s1"
 _FILES_PREFIX = "f1"
@@ -57,6 +70,7 @@ class Minted:
     token: str
     files_cred: str
     expires: int
+    hard_expires: int
 
 
 def _master() -> str:
@@ -165,6 +179,42 @@ def reconcile_rotation() -> int:
     return n
 
 
+def hard_expires(rec: dict) -> int:
+    """The hard limit of a session. Sessions minted before SHE-237 have none
+    recorded: their limit counts from their creation."""
+    return int(rec.get("hard_expires") or rec["created"] + SESSION_MAX_TTL)
+
+
+def _touch(sid: str) -> dict | None:
+    """The live record for ``sid``, renewed by this use. Caller holds _lock."""
+    data = _live()
+    rec = data["sessions"].get(sid)
+    if rec is None:
+        return None
+    now = int(time.time())
+    hard = hard_expires(rec)
+    renewed = min(now + SESSION_TTL, hard)
+    changed = False
+    if "hard_expires" not in rec:
+        rec["hard_expires"] = hard
+        changed = True
+    if renewed - rec["expires"] >= _RENEW_EVERY:
+        rec["expires"] = renewed
+        changed = True
+    warn = hard - now <= WARN_BEFORE and not rec.get("warned")
+    if warn:
+        rec["warned"] = True
+        changed = True
+    if changed:
+        _write(data)
+    if warn:
+        log.warning("Session %s reaches its hard limit in %.1f h: the owner is told to sign in again",
+                    sid, (hard - now) / 3600)
+        from api.services import security_watch
+        security_watch.note_session_ending(rec.get("ua"), hard)
+    return rec
+
+
 def files_cred_for(sid: str) -> str:
     """The read-only files credential bound to one session."""
     return f"{_FILES_PREFIX}.{sid}.{_hmac(f'files-v2|{sid}')}"
@@ -189,11 +239,16 @@ def mint(
         "kind": kind,
         "created": now,
         "expires": now + SESSION_TTL,
+        "hard_expires": now + SESSION_MAX_TTL,
         "ip": (ip or "")[:64],
         "ua": (ua or "")[:200],
     }
     if parent is not None:
-        record["expires"] = min(record["expires"], int(parent["expires"]))
+        # A device added from a sign-in lives on its own (its own use renews
+        # it) but never past that sign-in's hard limit, and dies when it is
+        # revoked: a stolen cookie can't enroll a longer-lived device.
+        record["hard_expires"] = min(record["hard_expires"], hard_expires(parent))
+        record["expires"] = min(record["expires"], record["hard_expires"])
         record["parent"] = parent["id"]
     with _lock:
         data = _live()
@@ -202,7 +257,7 @@ def mint(
     log.info("Session %s minted (kind=%s, ip=%s, ttl=%ds)", sid, kind, record["ip"] or "?", SESSION_TTL)
     from api.services import security_watch
     security_watch.note_signin(kind, record["ip"], ua)
-    return Minted(sid, f"{_TOKEN_PREFIX}.{sid}.{secret}", files_cred_for(sid), record["expires"])
+    return Minted(sid, f"{_TOKEN_PREFIX}.{sid}.{secret}", files_cred_for(sid), record["expires"], record["hard_expires"])
 
 
 def _split(value: str | None, prefix: str) -> tuple[str, str] | None:
@@ -224,16 +279,18 @@ def lookup(token: str | None) -> dict | None:
     sid, secret = parsed
     with _lock:
         rec = _live()["sessions"].get(sid)
-    if rec is None or not hmac.compare_digest(rec["hash"], _hash(secret)):
-        return None
-    return {"id": sid, **rec}
+        if rec is None or not hmac.compare_digest(rec["hash"], _hash(secret)):
+            return None
+        rec = _touch(sid)
+    return None if rec is None else {"id": sid, **rec}
 
 
 def lookup_id(sid: str) -> dict | None:
-    """The live session record for an id (no secret: internal use only)."""
+    """The live session record for an id (no secret: internal use only, so it
+    does not count as a use)."""
     with _lock:
         rec = _live()["sessions"].get(sid)
-    return None if rec is None else {"id": sid, **rec}
+    return None if rec is None else {"id": sid, "hard_expires": hard_expires(rec), **rec}
 
 
 def lookup_files_cred(cred: str | None) -> dict | None:
@@ -247,7 +304,7 @@ def lookup_files_cred(cred: str | None) -> dict | None:
     if not hmac.compare_digest(cred.encode("utf-8", "ignore"), files_cred_for(sid).encode()):
         return None
     with _lock:
-        rec = _live()["sessions"].get(sid)
+        rec = _touch(sid)
     return None if rec is None else {"id": sid, **rec}
 
 

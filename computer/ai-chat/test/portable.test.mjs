@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 
 import { protocolToCsf, pairCheck, stringifyToolOutput, encodeCwd, projectHash, capToolOutput, capToolResults, TOOL_OUTPUT_CAP_CHARS, sanitizeCodexToolName } from "../lib/portable/csf.mjs";
 import { exportSession } from "../lib/portable/export.mjs";
+import { codexModelProvider, codexProviderOverrides } from "../lib/agent-layer.mjs";
 
 const CWD = "/tmp/portable-test-ws";
 
@@ -201,7 +202,7 @@ test("Codex export: session_meta.id==sessionId, function_call arguments are JSON
     ] },
     // no tool_result → exporter must synthesize one
   ]);
-  const { nativeSessionId, file, synthesized } = await exportSession("codex", csf, { root });
+  const { nativeSessionId, file, synthesized } = await exportSession("codex", csf, { root, modelProvider: "openai" });
   assert.equal(synthesized, 1);
 
   const lines = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -216,6 +217,30 @@ test("Codex export: session_meta.id==sessionId, function_call arguments are JSON
 
   const out = lines.find((l) => l.payload?.type === "function_call_output");
   assert.equal(out.payload.call_id, "call_1"); // synthesized result is paired
+});
+
+// --- SHE-242: Codex 0.177 refuses to resume a session without its provider ------
+
+test("SHE-242: Codex export names the model provider Codex runs with, so Codex 0.177+ resumes it", async () => {
+  // Codex 0.177.1+ refuses thread/resume when session_meta carries no
+  // model_provider: 'This chat uses model provider "", which is no longer
+  // configured'. Every chat switched from Claude to Codex broke on resume.
+  const csf = makeCsf([{ type: "message", role: "user", parts: [{ type: "text", text: "hi" }] }]);
+  for (const provider of ["openai", "openai-api"]) {
+    const root = mkdtempSync(join(tmpdir(), "csf-she242-"));
+    const { file } = await exportSession("codex", csf, { root, modelProvider: provider });
+    const meta = JSON.parse(readFileSync(file, "utf8").split("\n")[0]);
+    assert.equal(meta.payload.model_provider, provider);
+  }
+  // No provider is a bug in the caller, not something to guess at.
+  await assert.rejects(exportSession("codex", csf, { root: mkdtempSync(join(tmpdir(), "csf-she242-")) }), /modelProvider/);
+});
+
+test("SHE-242: the provider follows the spawn env: a key means ShellTeam's openai-api provider, else the ChatGPT login's openai", () => {
+  assert.equal(codexModelProvider({ OPENAI_API_KEY: "k" }), "openai-api");
+  assert.equal(codexModelProvider({}), "openai");
+  // Same decision as the provider block every Codex spawn gets.
+  assert.match(codexProviderOverrides({ OPENAI_API_KEY: "k" })[0], new RegExp(`model_provider="${codexModelProvider({ OPENAI_API_KEY: "k" })}"`));
 });
 
 // --- SHE-76: tool names with characters Codex/OpenAI reject -----------------------
@@ -246,7 +271,7 @@ test("SHE-76: Codex export sanitizes every function_call name to ^[a-zA-Z0-9_-]+
     ] },
     { type: "tool_result", callId: "c2", output: "ok", isError: false },
   ]);
-  const { file } = await exportSession("codex", csf, { root });
+  const { file } = await exportSession("codex", csf, { root, modelProvider: "openai" });
   const lines = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const calls = lines.filter((l) => l.payload?.type === "function_call");
   assert.equal(calls.length, 2);

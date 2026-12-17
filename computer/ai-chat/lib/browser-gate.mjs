@@ -62,13 +62,17 @@ const MAX_ASK_CHARS = 300;
 
 /**
  * @param {object} o
- * @param {string} o.upstream          the browser's CDP websocket, e.g. ws://127.0.0.1:3877
+ * @param {string|((chat:string)=>string)} o.upstream  the browser's CDP websocket, e.g.
+ *        ws://127.0.0.1:3877, or a function giving it per chat (the backup
+ *        browser, SHE-232: one chat can browse elsewhere while the others stay)
  * @param {(port:number)=>string|null} o.identify  chat of the local process behind a source port
  * @param {(chat:string)=>string} o.chatName        how to name a chat to another agent
  * @param {(chat:string)=>boolean|null} o.isWorking is that chat's agent mid-turn (null = unknown)
  * @param {(event:object)=>void} o.onChange
+ * @param {(chat:string, on:boolean)=>Promise<{ok:boolean,message:string}>} [o.backup]
+ *        switch a chat to the backup browser and back (SHE-232); absent = no backup
  */
-export function createBrowserGate({ upstream, identify, chatName = (c) => c, isWorking = () => null, onChange = () => {}, now = Date.now }) {
+export function createBrowserGate({ upstream, identify, chatName = (c) => c, isWorking = () => null, onChange = () => {}, backup = null, now = Date.now }) {
   let control = "agent";           // "agent" | "owner"
   let holder = null;               // { chat, since, lastAt }
   const refused = new Set();       // chats told "the owner has control" since it was taken
@@ -123,6 +127,27 @@ export function createBrowserGate({ upstream, identify, chatName = (c) => c, isW
       });
       return;
     }
+    // An agent switches its own chat to the backup browser, or back (SHE-232).
+    // Its open connections are closed so the next command reconnects there.
+    if (req.method === "POST" && req.url === "/backup") {
+      let body = "";
+      req.on("data", (d) => { body += d; if (body.length > 1024) req.destroy(); });
+      req.on("end", async () => {
+        let on = null;
+        try { on = JSON.parse(body).on; } catch { /* handled below */ }
+        const chat = identify(req.socket.remotePort);
+        if (typeof on !== "boolean") return reply(400, { error: 'say {"on": true} or {"on": false}' });
+        if (!chat) return reply(409, { error: "This command works from an agent started in the cockpit: the chat could not be identified." });
+        if (!backup) return reply(409, { error: "There is no backup browser on this computer. Ask the owner instead: shellteam-browser ask \"<what you need>\"" });
+        const r = await backup(chat, on);
+        if (r.ok) {
+          for (const c of [...connections]) if (c.chat === chat) c.client.close(1012, "browser switched");
+          emit({ type: on ? "backup-on" : "backup-off", chat });
+        }
+        reply(r.ok ? 200 : 409, r.ok ? { ok: true, next: r.message } : { error: r.message });
+      });
+      return;
+    }
     if (req.method === "GET" && req.url === "/state") return reply(200, state());
     reply(404, { error: "not found" });
   });
@@ -131,7 +156,11 @@ export function createBrowserGate({ upstream, identify, chatName = (c) => c, isW
     if (req.headers.origin) { socket.destroy(); return; }
     const chat = identify(req.socket.remotePort) || "terminal";
     wss.handleUpgrade(req, socket, head, (client) => {
-      const target = new WebSocket(upstream.replace(/\/$/, "") + (req.url || "/"), { perMessageDeflate: false, maxPayload: 512 * 1024 * 1024 });
+      const base = typeof upstream === "function" ? upstream(chat) : upstream;
+      // A full browser URL (ws://host/devtools/browser/<id>) is used as is; a
+      // bare host gets the path the agent asked for.
+      const url = /\/devtools\//.test(base) ? base : base.replace(/\/$/, "") + (req.url || "/");
+      const target = new WebSocket(url, { perMessageDeflate: false, maxPayload: 512 * 1024 * 1024 });
       const pending = [];
       const conn = { chat, client };
       connections.add(conn);
@@ -173,6 +202,13 @@ export function createBrowserGate({ upstream, identify, chatName = (c) => c, isW
     listen: (port, host = "127.0.0.1") => new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, host, () => resolve(server.address().port)); }),
     close: () => new Promise((resolve) => { for (const c of [...connections]) c.client.terminate(); wss.close(); server.close(() => resolve()); }),
     state,
+    /** Close every connection a chat has open, so its next command connects
+     *  again, to wherever `upstream` now points for it. Returns how many. */
+    dropChat(chat) {
+      const mine = [...connections].filter((c) => c.chat === chat);
+      for (const c of mine) c.client.close(1012, "browser switched");
+      return mine.length;
+    },
     /** The owner takes the browser: from now on agents are refused. */
     takeControl() {
       if (control === "owner") return;

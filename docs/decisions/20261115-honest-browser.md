@@ -2,6 +2,11 @@
 
 Date: 2026-11-15 · Tickets: SHE-207 (this), SHE-170 (the browser beside the chat)
 
+> **Amended 2026-11-23** ([20261123-backup-browser.md](20261123-backup-browser.md)):
+> points 1 and 5 still hold for the box's browser. An opt-in backup browser
+> (Browser Use, with the owner's key) is disguised and solves captchas, for
+> sites that refuse this one; it is signed in to nothing.
+
 ## Context
 
 The owner: "our browser gets very easily blocked." We ran Steel with its

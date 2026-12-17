@@ -508,6 +508,15 @@ export function claudeLayerArgs(cwd = HOME) {
   return args;
 }
 
+// The provider id Codex runs with for this spawn env: ShellTeam's "openai-api"
+// block when Codex gets a key, else Codex's built-in "openai" (the ChatGPT
+// login). A session file ShellTeam writes for Codex must name the same one:
+// Codex 0.177.1+ refuses to resume a session whose provider is not configured
+// (SHE-242).
+export function codexModelProvider(env = process.env) {
+  return env?.OPENAI_API_KEY ? "openai-api" : "openai";
+}
+
 // Codex's OpenAI-API provider block (as `-c` values), shared by every Codex
 // spawn and the Settings connection test so both reach the same endpoint.
 // Only when Codex runs on a key (else it uses its ChatGPT login, which needs no
@@ -520,7 +529,7 @@ export function claudeLayerArgs(cwd = HOME) {
 // gateway (getCliEnv sets OPENAI_BASE_URL only then) replaces the public
 // endpoint; the same key variable carries its token.
 export function codexProviderOverrides(env = process.env) {
-  if (!env?.OPENAI_API_KEY) return [];
+  if (codexModelProvider(env) !== "openai-api") return [];
   return [
     'model_provider="openai-api"',
     'model_providers.openai-api.name="OpenAI API"',

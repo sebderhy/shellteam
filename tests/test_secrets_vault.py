@@ -260,3 +260,25 @@ def test_a_symlinked_env_file_is_refused(tmp_path):
     with pytest.raises(vault.SecretsError):
         vault.write_env(str(link), {"K": "K"})
     assert target.read_text() == ""
+
+
+def test_only_shellteams_own_services_are_refused_as_app_units():
+    """The guard keeps a key rotation from restarting ShellTeam itself. It
+    named every unit starting with "shellteam-", so an owner's own service
+    called shellteam-cloudops could not be restarted on rotation (17 Nov 2026)."""
+    from api.services import secrets_vault as sv
+
+    for own in ("shellteam-api", "shellteam-ai-chat", "shellteam-nginx", "shellteam-update",
+                "shellteam-dream", "shellteam-security", "shellteam-api.service"):
+        with pytest.raises(sv.SecretsError, match="own services"):
+            sv.check_unit(own)
+    assert sv.check_unit("shellteam-cloudops") == "shellteam-cloudops"
+    assert sv.check_unit("app-myapp") == "app-myapp"
+
+
+def test_the_own_units_list_matches_the_units_shellteam_installs():
+    from pathlib import Path
+    from api.services import secrets_vault as sv
+
+    installed = {p.stem for p in (Path(__file__).parent.parent / "deploy" / "systemd").iterdir()}
+    assert installed == set(sv.SHELLTEAM_UNITS)

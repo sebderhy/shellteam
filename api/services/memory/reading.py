@@ -11,7 +11,7 @@ paths of the files touched are kept, to file a fact in the right folder.
 
 Not read: sub-agents, compaction summaries (they restate text already read),
 harness notices, the job's own runs and the exam's (they run under a hidden
-folder), and scheduled runs. Nothing on disk marks a run as scheduled, so the
+folder), private cockpit chats (SHE-244), and scheduled runs. Nothing on disk marks a run as scheduled, so the
 rule is: a headless run with a single message that is not a cockpit tab, and
 whose opening is the same as another such run's. A script repeats itself; a
 person who asks one question and closes the tab does not.
@@ -182,11 +182,29 @@ def claude_said(line: dict) -> tuple[str, str, float] | None:
 
 
 def codex_said(line: dict) -> tuple[str, str, float] | None:
-    """(who, text, time) of a Codex rollout line the owner or the agent wrote."""
+    """(who, text, time) of a Codex rollout line the owner or the agent wrote.
+
+    Two layouts: older CLIs wrote ``user_message`` / ``agent_message`` events
+    with a ``message`` string; current ones (SHE-225) write ``item_completed``
+    events whose item is a UserMessage or AgentMessage with text blocks. A
+    rollout carries one layout or the other, never both."""
     payload = line.get("payload") or {}
-    if line.get("type") != "event_msg" or not payload.get("message"):
+    if line.get("type") != "event_msg":
         return None
     ts = _epoch(line.get("timestamp"))
+    item = payload.get("item")
+    if payload.get("type") == "item_completed" and isinstance(item, dict):
+        blocks = item.get("content") if isinstance(item.get("content"), list) else []
+        text = "\n".join(b.get("text", "") for b in blocks
+                         if isinstance(b, dict) and str(b.get("type", "")).lower() == "text").strip()
+        if item.get("type") == "UserMessage":
+            text = owner_text(text)
+            return ("owner", text, ts) if text else None
+        if item.get("type") == "AgentMessage":
+            return ("agent", text, ts) if text else None
+        return None
+    if not payload.get("message"):
+        return None
     if payload.get("type") == "user_message":
         text = owner_text(payload["message"])
         return ("owner", text, ts) if text else None
@@ -412,11 +430,23 @@ def opening(conv: Conversation) -> str:
     return hashlib.sha1(text.encode()).hexdigest()[:16] if len(text) >= MIN_OPENING_CHARS else ""
 
 
-def _open_tabs(home: Path) -> set[str]:
+def _saved_tabs(home: Path) -> list[dict]:
     path = home / ".claude-chat-tabs.json"
-    if not path.exists():
-        return set()
-    return {str(t.get("sessionId")) for t in json.loads(path.read_text()) if t.get("sessionId")}
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def _open_tabs(home: Path) -> set[str]:
+    return {str(t.get("sessionId")) for t in _saved_tabs(home) if t.get("sessionId")}
+
+
+def private_sessions(home: Path) -> set[str]:
+    """Every session a private cockpit chat has had (SHE-244): never read,
+    never searched. The cockpit lists them under the chat's ``sessionTrail``."""
+    out: set[str] = set()
+    for tab in _saved_tabs(home):
+        if tab.get("private"):
+            out.update(str(s) for s in [tab.get("sessionId"), *(tab.get("sessionTrail") or [])] if s)
+    return out
 
 
 @dataclass
@@ -424,6 +454,7 @@ class Reading:
     conversations: list[Conversation] = field(default_factory=list)
     automated: list[Conversation] = field(default_factory=list)   # held back, not read
     hidden: int = 0                                               # ran under a hidden folder
+    private: int = 0                                              # private cockpit chats (SHE-244)
     failed_sources: list[str] = field(default_factory=list)
     marks: dict = field(default_factory=dict)     # bookmarks for what needs no reading
 
@@ -433,6 +464,7 @@ def gather(home: Path, bookmarks: dict, start: float) -> Reading:
     conversation that has no bookmark yet is read from."""
     reading = Reading()
     tabs = _open_tabs(home)
+    private = private_sessions(home)
     openings: dict[str, str] = dict(bookmarks.get(OPENINGS) or {})
     single: list[Conversation] = []       # one-message headless runs, not a tab
     for name, fn in (("claude", _claude), ("codex", _codex), ("pi", _pi),
@@ -445,6 +477,10 @@ def gather(home: Path, bookmarks: dict, start: float) -> Reading:
             reading.failed_sources.append(name)
             continue
         for conv in found:
+            if conv.session_id in private:
+                # A private chat: not read, not bookmarked, never counted.
+                reading.private += 1
+                continue
             level = level_for(conv.cwd, home) if conv.cwd else None
             old = bookmarks.get(conv.key) or {}
             skipped = {"offset": conv.end if conv.end is not None else old.get("offset", 0),

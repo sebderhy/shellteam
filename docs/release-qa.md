@@ -69,7 +69,7 @@ every source-level suite stayed green.
 ### Codex mid-turn steering
 
 ```bash
-node scripts/qa/codex-steer.mjs --url ws://127.0.0.1:3456/ws --model gpt-6.1-sol-max
+node scripts/qa/codex-steer.mjs --url ws://127.0.0.1:3456/ws --model gpt-6.2-sol-max
 ```
 
 Drives the **running** cockpit with a real Codex process: a message sent while
@@ -99,6 +99,58 @@ git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=deploy/release-signers verif
 
 Rotating the key: add the new public key to `deploy/release-signers`, ship one
 release signed with the OLD key, then sign with the new one and drop the old.
+
+### Sending a message: once, even when the page is newer than its server
+
+```bash
+PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs node scripts/qa/send-outbox-e2e.mjs
+```
+
+The real page in a real Chromium against an isolated cockpit, counting every
+`send` that leaves the page, for an old server (no confirmations), a server
+that never confirms, and a normal one. SHE-234: the cockpit serves its page
+from disk, so after a push the owner's phone ran the new page against the not
+yet restarted server; the page took the missing confirmations for a dead link
+and sent one message to a paid agent 13 times, with every unit test green.
+Run it after any change to how the page sends, resends or reconnects. **Any
+page change that needs a new server answer must work against the old server
+too**: the two are not updated at the same moment.
+
+### A reply shows once when the owner switches chats mid-reply
+
+```bash
+PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs node scripts/qa/reply-switch-e2e.mjs
+```
+
+Plays an agent's reply into the real page while it switches to another chat
+and back, both ending the reply while away and coming back mid-reply, and
+expects one bubble with the full text. SHE-235: the restored screen kept a
+cut-off copy and the rest of the reply drew a second bubble under it. Run it
+after any change to tab switching, the saved screen or how replies stream.
+
+### A recording shared from the phone is attached once, and a cut upload is kept
+
+```bash
+PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs node scripts/qa/share-audio-e2e.mjs
+```
+
+Hands the real page a shared recording the way the dashboard does, cuts its
+first upload as a phone does, and expects: the file kept in the message box
+with "Tap to retry", sending refused until it is uploaded, one upload per try,
+and no transcription from the page. SHE-236: a long recording was sent twice
+from the phone (attach and write out), both uploads were dropped, and the
+failed one removed the file, which the phone no longer had. Run it after any
+change to attachments, uploads or sharing.
+
+### A phone gets a short reply and a voice note it pays for only on tap
+
+```bash
+PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs node scripts/qa/phone-reply-e2e.mjs
+```
+
+A phone's message says it came from a phone and a desktop's does not; a voice
+note shows folded, makes audio only when tapped, and speaks the script alone
+(SHE-238). Run it after any change to sending, spoken replies or code blocks.
 
 ### Agent browser: does it look ordinary, can the owner still see it
 
@@ -155,6 +207,45 @@ docker exec shellteam-steel curl -s -m 4 -o /dev/null -w '%{http_code}\n' http:/
 docker exec shellteam-steel curl -s -m 4 -o /dev/null -w '%{http_code}\n' http://169.254.169.254/  # 000
 docker exec shellteam-steel curl -s -m 4 -o /dev/null -w '%{http_code}\n' https://$APP_DOMAIN/health  # 200
 ```
+
+### Backup browser (SHE-232)
+
+```bash
+bin/shellteam-secrets run BROWSER_USE_API_KEY -- scripts/qa/browser-backup-e2e.sh   # "Backup browser works."
+```
+
+A real Browser Use browser, an isolated control plane holding the key, the
+gate, and the agents' real browser tool: a site that refuses the box opens on
+the backup, the owner's turn still stops the agent, and `backup off` returns to
+the box's browser. Costs well under a cent.
+
+### Switching a chat to another agent, after a CLI update
+
+```bash
+PAIRS='claude>codex,codex>claude' node scripts/golden-portable-sessions.mjs
+```
+
+Run it whenever a release moves an agent CLI to a new version (all 12 pairs
+before a launch). It switches a real chat and asks the target agent to recall
+a codeword. Codex is resumed through its app server, as the cockpit does: Codex
+0.177 refused every chat switched from Claude because the file ShellTeam wrote
+had no `model_provider`, and `codex exec resume` let it through (SHE-242).
+Uses the box's own sign-ins; delete the two session files it prints.
+
+### Shared machine: no door without a credential
+
+```bash
+scripts/qa/shared-machine.sh        # exit 0, every line "ok"
+```
+
+Starts a real isolated stack (nginx on its unix socket, the control plane, the
+cockpit; own home, own sign-in list, free ports) and knocks on every door the
+way another account on the machine would: the cockpit's port and its shell
+socket, the control plane from the box's own address, the file server, the
+editor's file API (SHE-226). The unit suites mock the services apart; only this
+run caught that an editor save forwarded by the control plane was refused by
+the cockpit's cross-site check. Needs `nginx`, `uv` and `node`; touches nothing
+of the installed ShellTeam.
 
 
 ## Why these are separate from the suites

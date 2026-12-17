@@ -295,7 +295,9 @@ def test_docker_group_is_the_browser_modules_consent_not_bootstraps():
         assert f"dk {verb}" in browser, f"docker {verb} must go through dk"
     # The container itself starts through the one launch script, with the
     # same sudo fallback handed to it.
-    assert 'id -nG | grep -qw docker || docker_cmd="sudo docker"' in browser
+    # (sudo only when Docker is neither rootless nor reachable through the
+    # group, and never on a --no-root install: SHE-228).
+    assert 'docker_needs_sudo && docker_cmd="sudo docker"' in browser
     assert 'DOCKER="$docker_cmd" "$STEEL_RUN"' in browser
     assert "\n    docker " not in browser and "! docker " not in browser
     assert 'sudo usermod -aG docker "$(id -un)"' in text
@@ -364,12 +366,13 @@ def test_browser_module_is_pinned_and_probes_a_real_session():
     assert "--no-start: skipping Steel browser provisioning" in text
 
 
-def test_installer_relocates_privileged_ports_to_unprivileged_space():
-    """F3: a FILE_PORT :80 conflict must relocate to >=1024 (no setcap needed),
-    not to :81 which is still privileged and would fail identically."""
+def test_installer_asks_for_no_privileged_port():
+    """The file server used to default to :80, which needed a root-granted
+    capability. It is a unix socket now (SHE-226): no port, no setcap."""
     text = (REPO / "install.sh").read_text()
-    fn = text.split("autopick_port() {")[1].split("\n}")[0]
-    assert 'if [ "$cur" -lt 1024 ]; then next=8080' in fn
+    assert "setcap" not in text
+    assert "FILE_PORT" not in text
+    assert '--unix-socket "$FILES_SOCKET"' in text
 
 
 def test_installer_frames_llm_keys_as_optional_not_required():
@@ -541,31 +544,24 @@ def test_uninstaller_removes_the_user_manager_dropin():
     assert _USER_MANAGER_DROPIN in (REPO / "uninstall.sh").read_text()
 
 
-def _free_port() -> int:
-    import socket
-
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 @pytest.mark.skipif(not shutil.which("nginx"), reason="nginx not installed")
 def test_folder_url_without_slash_redirects_relatively(tmp_path):
     """SHE-166: `~/site/sub?x=1` answered 301 to http://127.0.0.1:<file port>/…,
     the internal file server, and the proxy handed that dead address to the
     owner's browser. The redirect must stay relative and keep the query."""
     import http.client
+    import socket
     import time
 
     home, state = tmp_path / "home", tmp_path / "state"
     (home / "site" / "sub").mkdir(parents=True)
     (home / "site" / "sub" / "index.html").write_text("ok")
     state.mkdir()
-    port = _free_port()
+    sock = tmp_path / "files.sock"
     conf = (REPO / "deploy/nginx/shellteam.conf").read_text()
     for token, value in {
-        "@HOME@": str(home), "@STATE@": str(state), "@FILE_PORT@": str(port),
-        "@AI_CHAT_PORT@": str(_free_port()), "@MIME@": "/etc/nginx/mime.types",
+        "@HOME@": str(home), "@STATE@": str(state), "@FILES_SOCKET@": str(sock),
+        "@MIME@": "/etc/nginx/mime.types",
     }.items():
         conf = conf.replace(token, value)
     conf = re.sub(r"daemon\s+on;", "daemon off;", conf)
@@ -576,11 +572,14 @@ def test_folder_url_without_slash_redirects_relatively(tmp_path):
     try:
         for _ in range(50):
             try:
-                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                # The file server is a unix socket, never a port (SHE-226).
+                conn = http.client.HTTPConnection("file-server", timeout=2)
+                conn.sock = socket.socket(socket.AF_UNIX)
+                conn.sock.connect(str(sock))
                 conn.request("GET", "/site/sub?x=1")
                 resp = conn.getresponse()
                 break
-            except ConnectionRefusedError:
+            except (ConnectionRefusedError, FileNotFoundError):
                 assert proc.poll() is None, proc.stderr.read().decode()
                 time.sleep(0.1)
         else:

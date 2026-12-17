@@ -22,6 +22,9 @@ Environment=SHELLTEAM_USER_ID=@OWNER_ID@
 ExecStart=@NODE@ @REPO@/computer/ai-chat/server.mjs
 Restart=on-failure
 RestartSec=3
+# 78: the cockpit state is held by another machine sharing this home folder
+# (SHE-227). Restarting would only repeat the refusal.
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=default.target

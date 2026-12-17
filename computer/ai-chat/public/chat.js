@@ -518,13 +518,23 @@ window.Chat = {
             this.renderHandoffMarker(msg);
         } else if (msg.event === 'fork') {
             this.renderForkMarker(msg);
-        } else if (msg.event === 'merged') {
+        } else if (msg.event === 'merged' || msg.event === 'merged_out') {
             this.renderMergeMarker(msg);
         } else if (msg.event === 'moved') {
             // The chat was moved into a project folder and kept its history (SHE-168).
             const marker = document.createElement('div');
             marker.className = 'compact-marker';
-            marker.textContent = `Moved to ${shortPath(msg.toCwd || '') || '~'}. The conversation continues here.`;
+            const where = shortPath(msg.toCwd || '') || '~';
+            // SHE-219: the agent's own copy of the conversation had been
+            // deleted. Say what came along, never imply it all did.
+            const saved = msg.recoveredFrom
+                ? new Date(msg.recoveredFrom).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+                : '';
+            marker.textContent = msg.lost
+                ? `Moved to ${where}. The earlier conversation could not be carried over: its file had been deleted. The agent starts fresh here.`
+                : saved
+                    ? `Moved to ${where}. The conversation's file had been deleted; it continues here from a copy saved on ${saved}, so anything said after that is missing.`
+                    : `Moved to ${where}. The conversation continues here.`;
             App.el.messages.appendChild(marker);
         } else if (msg.event === 'retired_agent') {
             // A chat on an agent ShellTeam no longer ships (OpenCode) was carried
@@ -589,11 +599,14 @@ window.Chat = {
 
     // Merge marker (SHE-128): another tab's conversation was handed to this
     // one, which carries on its work. Rendered live and on history replay.
+    // A kept source (SHE-240) shows where its conversation went.
     renderMergeMarker(msg) {
         const agent = familyLabel(msg.fromFamily);
         const marker = document.createElement('div');
         marker.className = 'compact-marker merge-marker';
-        marker.textContent = `⤵ Merged in “${msg.fromTitle || 'another tab'}” (${agent}). This agent has its whole conversation.`;
+        marker.textContent = msg.event === 'merged_out'
+            ? `⤴ Merged into “${msg.intoTitle || 'another tab'}”, which now has this whole conversation. This chat stays open.`
+            : `⤵ Merged in “${msg.fromTitle || 'another tab'}” (${agent}). This agent has its whole conversation.`;
         marker.title = msg.file || '';
         App.el.messages.appendChild(marker);
         scrollToBottom();
@@ -681,6 +694,30 @@ window.Chat = {
         this.currentAudio = null;
     },
 
+    /** Speech for `text` as a player, or null when there is nothing to say. */
+    async fetchSpeech(text, language) {
+        const resp = await fetch('/speak', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, ...(language ? { language } : {}) }),
+        });
+        if (resp.status === 204) return null;
+        if (!resp.ok) {
+            const data = await resp.json().catch(() => ({}));
+            throw new Error(data.error || `Speech failed (${resp.status})`);
+        }
+        const audio = new Audio(URL.createObjectURL(await resp.blob()));
+        audio.controls = true;
+        return { audio, truncated: resp.headers.get('X-Speech-Truncated') === '1' };
+    },
+
+    truncatedNote() {
+        const note = document.createElement('span');
+        note.className = 'reply-audio-note';
+        note.textContent = 'Long reply: the audio stops early, the text has the rest.';
+        return note;
+    },
+
     /**
      * Deliver this turn's closing text as a voice message (SHE-175): the
      * reply becomes a player, like a voice note in a messaging app, with the
@@ -708,29 +745,13 @@ window.Chat = {
         fold(true);
 
         try {
-            const resp = await fetch('/speak', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: markdown }),
-            });
-            // 204: the reply was all code, table or link. Nothing to say, so
-            // it is simply a written reply.
-            if (resp.status === 204) { fold(false); player.remove(); return; }
-            if (!resp.ok) {
-                const data = await resp.json().catch(() => ({}));
-                throw new Error(data.error || `Speech failed (${resp.status})`);
-            }
-            const truncated = resp.headers.get('X-Speech-Truncated') === '1';
-            const audio = new Audio(URL.createObjectURL(await resp.blob()));
-            audio.controls = true;
+            const speech = await this.fetchSpeech(markdown);
+            // Nothing to say (all code, table or link): simply a written reply.
+            if (!speech) { fold(false); player.remove(); return; }
+            const { audio, truncated } = speech;
             this.currentAudio = audio;
             status.replaceWith(audio);
-            if (truncated) {
-                const note = document.createElement('span');
-                note.className = 'reply-audio-note';
-                note.textContent = 'Long reply: the audio stops early, the text has the rest.';
-                player.appendChild(note);
-            }
+            if (truncated) player.appendChild(this.truncatedNote());
             // Autoplay is allowed because sending the message was a user
             // gesture, but a browser can still refuse. Then the player just
             // waits to be pressed rather than failing silently.
@@ -759,6 +780,39 @@ window.Chat = {
             this.currentTextEl = document.createElement('div');
             this.currentTextEl.className = 'content';
             this.currentAssistantEl.appendChild(this.currentTextEl);
+        }
+    },
+
+    // SHE-235: leaving a chat keeps its screen as markup (domSnapshot), which
+    // loses which bubble is still being written. Mark it before the snapshot;
+    // on return, resumeStream() picks it up so the rest of the reply completes
+    // it instead of starting a second bubble under a cut-off copy.
+    markStreamForSnapshot() {
+        if (this.currentAssistantEl) this.currentAssistantEl.dataset.live = '1';
+        if (this.currentTextEl) this.currentTextEl.dataset.live = '1';
+        return this.streamingText;
+    },
+
+    resumeStream(streamingText) {
+        const live = App.el.messages.querySelectorAll('[data-live]');
+        for (const el of live) {
+            delete el.dataset.live;
+            if (el.classList.contains('msg-assistant')) this.currentAssistantEl = el;
+            else { this.currentTextEl = el; this.streamingText = streamingText || ''; }
+        }
+    },
+
+    // Reply text that arrived while the chat was in the background: added
+    // without drawing each piece; renderStream() draws the result once.
+    absorbDelta(text) {
+        this.streamingText += text;
+        this.ensureAssistantEl();
+        this.ensureTextEl();
+    },
+
+    renderStream() {
+        if (this.currentTextEl && this.streamingText) {
+            this.currentTextEl.innerHTML = marked.parse(this.streamingText);
         }
     },
 
@@ -807,6 +861,7 @@ window.Chat = {
         }
         App.el.messages.appendChild(div);
         scrollToBottom();
+        return div;
     },
 
     // A collapsed, muted block for internal/injected turns (task notifications,

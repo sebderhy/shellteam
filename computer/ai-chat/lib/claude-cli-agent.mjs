@@ -39,7 +39,6 @@ export class ClaudeCliAgent extends CodingAgent {
     this._turnDoneEmitted = false;
     this._recentMsgs = [];
     this._msgCount = 0;
-    this._subagents = new Map();
     // Background Bash tasks (run_in_background): id -> { outputFile, startedAt }.
     // Launch is observed in the tool_result ("running in background with ID:
     // bg…, Output is being written to: <file>"), completion in the injected
@@ -667,7 +666,7 @@ export class ClaudeCliAgent extends CodingAgent {
           }
 
           if (block.name === "Task" || block.name === "Agent") {
-            this._subagents.set(block.id, { steps: 0 });
+            this._subagentBegin(block.id);
           }
 
           this.emit("tool_start", { id: block.id, name: block.name });
@@ -803,7 +802,7 @@ export class ClaudeCliAgent extends CodingAgent {
     // idle check counted phantom subagents (SHE-93).
     if (toolUseId && this._subagents.has(toolUseId)) {
       console.log(`[claude-cli] Subagent ${toolUseId} finished via task notification (${this._subagents.size - 1} tracked)`);
-      this._untrackSubagent(toolUseId);
+      this._subagentEnd(toolUseId);
     }
   }
 
@@ -844,30 +843,14 @@ export class ClaudeCliAgent extends CodingAgent {
   // --- Subagent handling ---
 
   _handleSubagentStreamEvent(msg) {
-    const parentId = msg.parent_tool_use_id;
-    const tracked = this._subagents.get(parentId);
-    if (!tracked) return;
-    if (msg.event?.type === "message_start") {
-      tracked.steps++;
-      this.emit("subagent_progress", { parent_id: parentId, step: tracked.steps });
-    }
+    if (msg.event?.type === "message_start") this._subagentStep(msg.parent_tool_use_id);
   }
 
   _handleSubagentAssistant(msg) {
-    const parentId = msg.parent_tool_use_id;
-    const tracked = this._subagents.get(parentId);
-    if (!tracked) return;
-    tracked.steps++;
-    this.emit("subagent_progress", { parent_id: parentId, step: tracked.steps });
+    this._subagentStep(msg.parent_tool_use_id);
   }
 
   _handleSubagentResult(msg) {
-    this._untrackSubagent(msg.parent_tool_use_id);
-  }
-
-  _untrackSubagent(parentId) {
-    const steps = this._subagents.get(parentId)?.steps || 0;
-    this._subagents.delete(parentId);
-    this.emit("subagent_done", { parent_id: parentId, steps });
+    this._subagentEnd(msg.parent_tool_use_id);
   }
 }

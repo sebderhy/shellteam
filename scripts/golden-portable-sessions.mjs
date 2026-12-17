@@ -24,7 +24,7 @@ import { promisify } from "node:util";
 import { HOME, CODEX_HISTORY_DIR } from "../computer/ai-chat/lib/constants.mjs";
 import { encodeCwd, uuid4 } from "../computer/ai-chat/lib/portable/csf.mjs";
 import { handoffSession } from "../computer/ai-chat/lib/portable/index.mjs";
-import { piLayer } from "../computer/ai-chat/lib/agent-layer.mjs";
+import { piLayer, codexModelProvider } from "../computer/ai-chat/lib/agent-layer.mjs";
 import { piModelArgs } from "../computer/ai-chat/lib/pi-agent.mjs";
 
 const execFileP = promisify(execFile);
@@ -84,6 +84,32 @@ function seedSource(family, codeword) {
 
 const QUESTION = "What codeword did I ask you to remember? Reply with only the word.";
 
+/** thread/resume through `codex app-server`, as the cockpit does (no model call). */
+function appServerResume(threadId) {
+  return new Promise((resolve, reject) => {
+    const p = spawn("codex", ["app-server", "--stdio"], { cwd: WS, stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => { p.kill(); reject(new Error("codex app-server: thread/resume timed out")); }, 30000);
+    const send = (o) => p.stdin.write(JSON.stringify(o) + "\n");
+    let buf = "";
+    p.stdout.on("data", (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
+        const m = JSON.parse(buf.slice(0, i));
+        if (m.id === 1) {
+          send({ method: "initialized" });
+          send({ id: 2, method: "thread/resume", params: { threadId, cwd: WS, approvalPolicy: "never", sandbox: "danger-full-access", excludeTurns: true } });
+        } else if (m.id === 2) {
+          clearTimeout(timer);
+          p.kill();
+          if (m.error) reject(new Error(`codex app-server thread/resume: ${m.error.message}`));
+          else resolve();
+        }
+      }
+    });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "golden-portable", version: "1" }, capabilities: { experimentalApi: true } } });
+  });
+}
+
 async function resume(family, sessionId) {
   // Pi runs on the shared Fireworks relay (glm-5p3-flash), which is
   // materially slower per turn than the local-auth CLIs — give it real
@@ -96,6 +122,10 @@ async function resume(family, sessionId) {
     return stdout;
   }
   if (family === "codex") {
+    // The cockpit resumes through the app server, which checks the session
+    // file more strictly than `codex exec resume` (SHE-242: a missing
+    // model_provider passed exec and failed every cockpit resume).
+    await appServerResume(sessionId);
     const { stdout } = await execFileP("codex", ["exec", "resume", sessionId, "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", QUESTION], opts);
     return stdout;
   }
@@ -141,7 +171,7 @@ async function main() {
     process.stdout.write(`\n[${n}/${pairs.length}] ${from} → ${to}  (codeword ${codeword})\n`);
     try {
       const fromSessionId = seedSource(from, codeword);
-      const { nativeSessionId } = await handoffSession({
+      const { nativeSessionId } = await handoffSession({ codexModelProvider: codexModelProvider(process.env),
         fromFamily: from, fromSessionId, fromModel: MODEL[from],
         toFamily: to, toModel: MODEL[to], cwd: WS,
       });

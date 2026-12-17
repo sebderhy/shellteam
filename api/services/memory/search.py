@@ -250,7 +250,7 @@ def search(home: Path, cwd: str | Path, query: str, everything: bool = False) ->
     elsewhere = []
     if not everything and len(facts) < ENOUGH_HERE:
         elsewhere = sorted((h for h in current if h.level not in rank), key=lambda h: (-h.score, -h.when))
-    exclude = {s for s in os.environ.get(EXCLUDE_ENV, "").split(",") if s}
+    exclude = {s for s in os.environ.get(EXCLUDE_ENV, "").split(",") if s} | reading.private_sessions(home)
     project = None if everything else level.split("/")[0]
     convs = _conversation_hits(home, words, project, exclude)
     log.info("Memory search at %r for %s: %d fact(s), %d past, %d elsewhere, %d conversation line(s)",

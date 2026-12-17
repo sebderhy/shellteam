@@ -85,10 +85,19 @@ _vps_ip = os.environ.get("VPS_IP", "")
 _extra_main_hosts = {
     h.strip() for h in os.environ.get("EXTRA_MAIN_HOSTS", "").split(",") if h.strip()
 }
+# Names this box is reached by that have no wildcard DNS behind them (a
+# company VDI: `devbox`, `devbox.corp.example`). They serve the dashboard like
+# any main host, and the cockpit is framed on its own port there
+# (`<name>:<AI_CHAT_PORT>`) instead of at an `owner-<port>.<name>` subdomain
+# nothing resolves. Said outright rather than guessed from the name (SHE-228).
+SIBLING_PORT_HOSTS = {
+    h.strip().lower() for h in os.environ.get("SIBLING_PORT_HOSTS", "").split(",") if h.strip()
+}
 MAIN_HOSTS = (
     {APP_DOMAIN, "localhost", "127.0.0.1"}
     | ({_vps_ip} if _vps_ip else set())
     | _extra_main_hosts
+    | SIBLING_PORT_HOSTS
 )
 
 # --- Runtime backend ---
@@ -136,12 +145,20 @@ def validate_modules() -> None:
 # by whoever runs a time-boxed box (the shellteam.sh live demo); absent otherwise.
 TRIAL_FILE = HOME_DIR / ".shellteam" / "trial.json"
 
-# Port the cloud-computer file server (nginx) listens on. The subdomain proxy
-# forwards bare-username requests (no "-<port>" suffix) here, and this is the
-# "default port" that carries public-folder / guest-chat auth semantics. Override
-# via FILE_PORT in .env when :80 is already taken (e.g. FILE_PORT=8081). Values
-# >= 1024 need no privileged bind, so install.sh skips the nginx setcap step.
-FILE_PORT = int(os.environ.get("FILE_PORT", "80"))
+# The file server (nginx) has no auth of its own, so it does not listen on a
+# port: a loopback port is open to every account on the machine. It listens on
+# a unix socket in the owner's runtime dir (0700, per machine, gone at logout),
+# which only the owner's processes can open (SHE-226).
+FILES_SOCKET = os.environ.get("SHELLTEAM_FILES_SOCKET") or os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "shellteam", "files.sock"
+)
+# What the socket is called in a URL (httpx needs one; it is only a Host header).
+FILE_SERVER_URL = "http://file-server"
+
+# The file host's route number: the subdomain proxy maps a bare-username host
+# (no "-<port>" suffix) to it, and it carries the read-only / public-folder
+# auth rules. Nothing listens on it.
+FILE_PORT = 80
 
 # ShellTeam's own service ports. API_PORT/AI_CHAT_PORT mirror what install.sh
 # renders into the systemd units; STEEL_PORT is the host-side loopback port the
@@ -150,6 +167,10 @@ FILE_PORT = int(os.environ.get("FILE_PORT", "80"))
 # must be able to claim it (the container previously hardcoded 3000 and any
 # `npm run dev` on a --full box died with EADDRINUSE).
 API_PORT = int(os.environ.get("API_PORT", "8000"))
+# The address the control plane binds (the unit passes it to uvicorn). Loopback
+# unless the box is reached directly over a private network by name
+# (install.sh --lan-host): no Caddy in front, so it listens on the interface.
+API_HOST = os.environ.get("API_HOST", "127.0.0.1")
 AI_CHAT_PORT_NUM = int(os.environ.get("AI_CHAT_PORT", "3456"))
 STEEL_PORT = int(os.environ.get("STEEL_PORT", "3877"))
 # Where agents' browser tools connect: the cockpit's gate in front of Steel
@@ -198,6 +219,17 @@ if VISITOR_REDIRECT_URL and not VISITOR_REDIRECT_URL.startswith("https://"):
     VISITOR_REDIRECT_URL = ""
 
 # Branded 404 page (dark theme, matches app design)
+# The stand-alone pages the server writes itself (404, sign-in required, device
+# enrollment) follow the device's light or dark setting (SHE-217). They can be
+# shown where the theme script and its cookie are out of reach, and "match my
+# device" is the default choice anyway.
+LIGHT_PAGE_CSS = (
+    "@media (prefers-color-scheme: light){"
+    "body{background:#fbfaf7!important;color:#1c1915!important}"
+    "p{color:#5d564b!important}h1,h2{color:#1c1915!important}"
+    "a.go{color:#1c1915!important}}"
+)
+
 NOT_FOUND_HTML = (
     '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
     '<meta name="viewport" content="width=device-width,initial-scale=1.0">'
@@ -213,6 +245,7 @@ NOT_FOUND_HTML = (
     'a{display:inline-block;padding:10px 24px;background:#f59e0b;color:#0a0a0a;'
     'border-radius:8px;text-decoration:none;font-weight:600;font-size:0.9rem}'
     'a:hover{background:#d97706}'
+    + LIGHT_PAGE_CSS +
     '</style></head><body><div class="wrap">'
     '<h1>404</h1>'
     '<p>This page doesn\u2019t exist. It may have been moved or you may have mistyped the URL.</p>'
@@ -232,6 +265,15 @@ GUEST_DENIED_HTML = NOT_FOUND_HTML.replace(
     "<title>404 \u2014 ShellTeam</title>", "<title>Guest access \u2014 ShellTeam</title>"
 )
 
+
+# A visit with no guest pass at all (a new device, a cleared browser): not a
+# bad link, just a device that never opened it (Serge, 17 Nov 2026).
+GUEST_NO_PASS_HTML = GUEST_DENIED_HTML.replace(
+    "This guest link is invalid, expired, or was revoked. "
+    "Ask the owner for a fresh link.",
+    "This device isn’t signed in yet. To get in, open the link you were sent "
+    "on this device, once. If you no longer have it, ask the owner to send it again.",
+)
 
 def lock_state_dir() -> None:
     """Keep ``~/.shellteam`` owner-only. Files inside (the agent layer's MCP

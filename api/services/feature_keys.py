@@ -1,8 +1,9 @@
 """ShellTeam's own keys: the API keys that turn on its optional features.
 
 FIREWORKS_API_KEY (the Pi agent through the server-side proxy),
-ELEVENLABS_API_KEY (voice in and out), COMPOSIO_API_KEY (app connections) and
-LINEAR_API_KEY (Linear for agents). They are kept in Settings -> Secrets with
+ELEVENLABS_API_KEY (voice in and out), COMPOSIO_API_KEY (app connections),
+LINEAR_API_KEY (Linear for agents) and BROWSER_USE_API_KEY (the backup
+browser). They are kept in Settings -> Secrets with
 every other key (the vault); the settings router checks a pasted one with its
 provider (``check``) and puts it to work (``apply``).
 
@@ -27,6 +28,7 @@ from typing import Awaitable, Callable
 
 import httpx
 
+from api import config
 from api.services import stt
 
 log = logging.getLogger(__name__)
@@ -122,6 +124,14 @@ async def validate_linear(key: str) -> str | None:
     return f"Linear validation failed (HTTP {resp.status_code})."
 
 
+async def validate_browseruse(key: str) -> str | None:
+    return await _probe(
+        "https://api.browser-use.com/api/v2/billing/account",
+        {"X-Browser-Use-API-Key": key},
+        "Browser Use",
+    )
+
+
 # --- Spec -------------------------------------------------------------------
 
 
@@ -177,6 +187,20 @@ FEATURE_KEYS: dict[str, FeatureKey] = {
         "Use a project API key (starts with ak_): Platform, your project, Settings -> API Keys.",
         hint_url="https://dashboard.composio.dev",
     ),
+    # The backup browser (SHE-232): no module of its own, it needs the browser
+    # module, and pasting the key is the consent to send refused sites there.
+    "browseruse": FeatureKey(
+        name="browseruse",
+        env_var="BROWSER_USE_API_KEY",
+        label="Backup browser (Browser Use)",
+        validate=validate_browseruse,
+        capabilities=("browser_backup",),
+        prefixes=("bu_",),
+        hint="When a site refuses this computer's browser, agents can retry it in a Browser Use "
+        "cloud browser (about $0.06 an hour; stopped after 30 minutes at most). "
+        "Sign-ins stay in your own browser: use it for sites you are not signed in to.",
+        hint_url="https://cloud.browser-use.com",
+    ),
     "linear": FeatureKey(
         name="linear",
         env_var="LINEAR_API_KEY",
@@ -202,7 +226,15 @@ def capability_status() -> dict[str, bool]:
     # Managed boxes transcribe through the relay with no ElevenLabs key on disk
     # (stt.transcribe's second source) — the mic must show for them too.
     flags["stt"] = flags["stt"] or stt.relay_configured()
+    flags["phone_replies"] = phone_replies()
     return flags
+
+
+def phone_replies() -> bool:
+    """Whether a message sent from a phone asks the agent for a short reply
+    (SHE-238). Needs the persona module: a core install adds nothing to a
+    message. With it, on unless PHONE_REPLIES=off (Settings)."""
+    return "persona" in config.MODULES and os.environ.get("PHONE_REPLIES", "").strip().lower() != "off"
 
 
 # --- .env persistence -------------------------------------------------------

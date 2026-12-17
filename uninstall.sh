@@ -113,7 +113,8 @@ rm -rf "$STATE"
 log "Removing the agent layer (~/.shellteam/agent-layer)…"
 rm -rf "$HOME/.shellteam/agent-layer"
 
-# install.sh granted nginx cap_net_bind_service when FILE_PORT < 1024 —
+# Versions before the file server moved to a unix socket (SHE-226) granted
+# nginx cap_net_bind_service to bind :80 —
 # revert the out-of-namespace capability change. Resolve nginx the same
 # PATH-independent way install.sh grants it: on Debian (and any user whose
 # PATH omits sbin) `command -v nginx` is empty, and gating the whole block on
@@ -183,6 +184,9 @@ if [ "$PURGE" -eq 1 ]; then
     docker volume rm shellteam-browser-profile >/dev/null 2>&1 || true
     # The private count of which cockpit controls you use (SHE-204).
     rm -f "$HOME/.config/shellteam/ui-use.json"
+    # The cockpit's own state: open chats, and which machine holds them (SHE-227).
+    rm -f "$HOME/.claude-chat-tabs.json" "$HOME/.claude-chat-tabs.json.owner" \
+          "$HOME/.claude-chat-session.json" "$HOME/.claude-chat-model.txt"
 fi
 
 # Final verification — "removed" must mean verified-down, not hoped-down.

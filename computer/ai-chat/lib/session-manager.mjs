@@ -1,6 +1,8 @@
+import { PRIVATE_ENV, PRIVATE_IDLE_MS, destroySessions } from "./private-chat.mjs";
 import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, renameSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { HOME, TABS_FILE, SESSION_FILE, CODEX_HISTORY_DIR, WORKSPACE_LOCK } from "./constants.mjs";
+import { HOST, tasksToResume } from "./state-owner.mjs";
 import {
   loadModel,
   getCliEnv,
@@ -18,7 +20,7 @@ import { renderTranscript } from "./portable/transcript.mjs";
 import { CSF_DIR } from "./portable/csf.mjs";
 import { keepClaudeTranscript, syncKeptTranscripts } from "./transcript-keep.mjs";
 import { recordTurnReports } from "./report-writes.mjs";
-import { enabledModules } from "./agent-layer.mjs";
+import { enabledModules, codexModelProvider } from "./agent-layer.mjs";
 import {
   findSessionFile,
   readSessionForReplay,
@@ -108,6 +110,19 @@ function materializeSlot(id) {
       // Background Bash tasks the slot's CLI is running (SHE-93). Persisted so
       // a cockpit restart can tell the agent which of its jobs died with it.
       bgTasks: [],
+      // Every session id the slot has had (a model switch or a move makes a
+      // new one): destroying a private chat deletes all of them (SHE-244).
+      sessionTrail: [],
+    });
+    let sessionId = null;
+    const slot = slots.get(id);
+    Object.defineProperty(slot, "sessionId", {
+      enumerable: true,
+      get: () => sessionId,
+      set: (value) => {
+        sessionId = value;
+        if (value && !slot.sessionTrail.includes(value)) slot.sessionTrail.push(value);
+      },
     });
   }
   return slots.get(id);
@@ -274,6 +289,34 @@ export function deleteSlot(id) {
 }
 
 /**
+ * Destroy a private chat (SHE-244): close it, then delete what every agent
+ * saved of every session it had. Refuses a chat that is not private, so a
+ * stray message can never wipe an ordinary conversation.
+ */
+export async function destroyPrivateSlot(id) {
+  const slot = slots.get(id);
+  if (!slot) return { error: "This chat is already gone." };
+  if (!slot.config.private) return { error: "Only a private chat can be destroyed." };
+  const ids = [...slot.sessionTrail];
+  if (slot.agent) slot.agent.stop();
+  slots.delete(id);
+  saveTabs();
+  flushTabs();
+  // Let a stopped agent let go of its files before they are deleted.
+  await new Promise((r) => setTimeout(r, 300));
+  const result = await destroySessions(ids, { home: HOME, env: getCliEnv() });
+  console.log(`[session-mgr] Destroyed private chat ${id}: ${ids.length} session(s), ${result.removed.length} path(s) removed, ${result.failed.length} failure(s)`);
+  return result;
+}
+
+/** The private chats unused for `idleMs`, not working: they destroy themselves. */
+export function idlePrivateSlots(now = Date.now(), idleMs = PRIVATE_IDLE_MS) {
+  return [...slots.entries()]
+    .filter(([, s]) => s.config.private && !s.isGenerating && now - (s.lastUsedAt || now) >= idleMs)
+    .map(([id]) => id);
+}
+
+/**
  * Re-lay the slots Map in `orderedIds` order. Map iteration is insertion order,
  * which is what listSlots()/saveTabs() emit and the client renders top-to-bottom,
  * so re-inserting in a new order makes a drag-reorder durable (saveTabs → survives
@@ -303,8 +346,17 @@ export function reorderSlots(orderedIds) {
 /** With the browser module, an agent is started knowing which chat it is: the
  *  gate in front of the browser finds the chat of a connection from the
  *  process that opened it (lib/peer-chat.mjs). Pure core adds nothing. */
+/** handoffSession with what only the cockpit knows: the provider Codex will
+ *  run with, which a session file written for Codex must name (SHE-242). */
+function cockpitHandoff(opts) {
+  return handoffSession({ ...opts, codexModelProvider: codexModelProvider(getCliEnv()) });
+}
+
 export function chatEnv(slotId) {
-  return enabledModules().includes("browser") ? { SHELLTEAM_CHAT: String(slotId) } : {};
+  return {
+    ...(enabledModules().includes("browser") ? { SHELLTEAM_CHAT: String(slotId) } : {}),
+    ...(getSlot(slotId)?.config.private ? PRIVATE_ENV : {}),
+  };
 }
 
 /** The agent asked for the owner's turn in the browser ("sign in to this
@@ -443,7 +495,7 @@ export async function switchSlotModel(slotId, model) {
   const cwd = slot.config.cwd;
   let handoff;
   try {
-    handoff = await handoffSession({ fromFamily, fromSessionId, fromModel: oldModel, toFamily, toModel: model, cwd });
+    handoff = await cockpitHandoff({ fromFamily, fromSessionId, fromModel: oldModel, toFamily, toModel: model, cwd });
   } catch (e) {
     console.error(`[session-mgr] Slot ${slotId}: portable handoff ${fromFamily}(${fromSessionId}) → ${toFamily} FAILED: ${e.stack || e.message}`);
     return {
@@ -529,7 +581,7 @@ async function forkIntoReservedSlot(source, sourceSlotId, newSlotId, toModel) {
 
   let handoff;
   try {
-    handoff = await handoffSession({
+    handoff = await cockpitHandoff({
       fromFamily, fromSessionId: source.sessionId, fromModel,
       toFamily, toModel: model, cwd,
     });
@@ -615,13 +667,27 @@ export async function moveSlot(slotId, dir) {
   const family = agentIdFor(model);
   let handoff;
   try {
-    handoff = await handoffSession({
+    handoff = await cockpitHandoff({
       fromFamily: family, fromSessionId, fromModel: model,
       toFamily: family, toModel: model, cwd,
     });
   } catch (e) {
-    console.error(`[session-mgr] Slot ${slotId}: move ${fromCwd} -> ${cwd} FAILED: ${e.stack || e.message}`);
-    return { error: `Couldn't move the conversation: ${e.message}. Nothing was changed.` };
+    if (e.code !== "SESSION_GONE") {
+      console.error(`[session-mgr] Slot ${slotId}: move ${fromCwd} -> ${cwd} FAILED: ${e.stack || e.message}`);
+      return { error: `Couldn't move the conversation: ${e.message}. Nothing was changed.` };
+    }
+    // The CLI deleted the conversation and no copy was saved (SHE-219): there
+    // is nothing to carry. The chat still moves, and says it starts fresh.
+    console.warn(`[session-mgr] Slot ${slotId}: move ${fromCwd} -> ${cwd}: session ${fromSessionId} is gone with no saved copy, moving without it`);
+    stopAgent(slotId);
+    slot.config.cwd = cwd;
+    slot.sessionId = null;
+    slot.sessionFamily = null;
+    addToHistory(slotId, { type: "session_event", event: "moved", fromCwd, toCwd: cwd, lost: true, timestamp: Date.now() });
+    if (slotId === 0) saveSessionIdToDisk(null);
+    touchSlot(slotId);
+    saveTabs();
+    return { cwd, fromCwd, fromSessionId, sessionId: null };
   }
   if (slot.isGenerating || slot.sessionId !== fromSessionId) {
     // A message was sent while the conversation was being carried over.
@@ -633,7 +699,8 @@ export async function moveSlot(slotId, dir) {
   slot.sessionId = handoff.nativeSessionId;
   slot.sessionFamily = family;
   seedCockpitHistory(slot, handoff.nativeSessionId, model, cwd);
-  addToHistory(slotId, { type: "session_event", event: "moved", fromCwd, toCwd: cwd, timestamp: Date.now() });
+  addToHistory(slotId, { type: "session_event", event: "moved", fromCwd, toCwd: cwd,
+    ...(handoff.recoveredFrom ? { recoveredFrom: handoff.recoveredFrom } : {}), timestamp: Date.now() });
   if (slotId === 0) saveSessionIdToDisk(handoff.nativeSessionId);
   touchSlot(slotId);
   saveTabs();
@@ -693,7 +760,7 @@ async function adoptRetiredSession(slotId, sessionId) {
   const toFamily = agentIdFor(model);
   let handoff;
   try {
-    handoff = await handoffSession({ fromFamily, fromSessionId: sessionId, fromModel: model, toFamily, toModel: model, cwd });
+    handoff = await cockpitHandoff({ fromFamily, fromSessionId: sessionId, fromModel: model, toFamily, toModel: model, cwd });
   } catch (e) {
     console.error(`[session-mgr] Slot ${slotId}: could not carry the ${fromFamily} session ${sessionId} over to ${toFamily}: ${e.stack || e.message}`);
     slot.sessionId = null;
@@ -770,7 +837,7 @@ export async function startAgent(slotId = 0) {
 
   let agent;
   if (_agentFactory) {
-    agent = _agentFactory({ sessionId: savedSession, model, cwd });
+    agent = _agentFactory({ sessionId: savedSession, model, cwd, env: chatEnv(slotId) });
   } else {
     const AgentClass = await loadAdapterClass(model);
     agent = new AgentClass({ sessionId: savedSession, model, cwd, env: { ...getCliEnv(), ...chatEnv(slotId) } });
@@ -874,10 +941,13 @@ function maybeRetryAfterApiError(slotId, slot, data) {
   }, apiErrorRetryMs);
 }
 
-function mergeNotice({ title, family, model, cwd, file, messages }) {
+function mergeNotice({ title, family, model, cwd, file, messages, keep }) {
+  const after = keep
+    ? "and is still open: the user kept it, so it may carry on separately"
+    : "and is now closed";
   return [
     "<cockpit-notice>",
-    `The user merged another tab into this conversation. That tab, "${title}", ran ${family} (${model}) in ${cwd} separately from you, and is now closed.`,
+    `The user merged another tab into this conversation. That tab, "${title}", ran ${family} (${model}) in ${cwd} separately from you, ${after}.`,
     `Its whole conversation (${messages} messages, with every tool call and result) is at ${file}.`,
     "Read what you need from it, check the current state of the files it touched, then tell the user in a few lines what that tab did, what you are taking over from it, and anything that conflicts with your own work. From now on you carry both lines of work.",
     "</cockpit-notice>",
@@ -888,10 +958,12 @@ function mergeNotice({ title, family, model, cwd, file, messages }) {
  * Merge tab `sourceId` into tab `targetId` (SHE-128): two tabs that worked on
  * the same project without talking. No CLI can load two conversations into one
  * session, so the target agent is handed the source's whole conversation as a
- * readable transcript and decides itself what matters in it; the source tab
- * closes. Works across agent families, since the transcript is plain text.
+ * readable transcript and decides itself what matters in it. The source tab
+ * closes, unless the owner keeps it (SHE-240): then it stays as it was, with a
+ * marker saying where it was merged. Works across agent families, since the
+ * transcript is plain text.
  */
-export async function mergeSlot(sourceId, targetId) {
+export async function mergeSlot(sourceId, targetId, { keep = false } = {}) {
   const source = slots.get(sourceId);
   const target = slots.get(targetId);
   if (sourceId === targetId) return { error: "A tab can't be merged into itself. Pick another tab." };
@@ -916,8 +988,19 @@ export async function mergeSlot(sourceId, targetId) {
     return { error: `Couldn't read that tab's conversation: ${e.message}. Both tabs are untouched.` };
   }
 
-  deleteSlot(sourceId);
   if (!target.title && source.title) target.title = source.title;
+  if (keep) {
+    const out = {
+      type: "session_event", event: "merged_out",
+      intoSlot: targetId, intoTitle: target.title || "Untitled tab", file,
+      timestamp: Date.now(),
+    };
+    addToHistory(sourceId, out);
+    const { type: outType, ...outEvent } = out;
+    slotBroadcast(sourceId, outType, outEvent);
+  } else {
+    deleteSlot(sourceId);
+  }
   const marker = {
     type: "session_event", event: "merged",
     fromSlot: sourceId, fromTitle: title, fromFamily: family, fromModel: model, file,
@@ -926,9 +1009,9 @@ export async function mergeSlot(sourceId, targetId) {
   addToHistory(targetId, marker);
   const { type, ...event } = marker;
   slotBroadcast(targetId, type, event);
-  console.log(`[session-mgr] Merged slot ${sourceId}(${source.sessionId}, ${family}) into slot ${targetId}: ${stats.messages} messages → ${file}`);
-  await sendNotice(targetId, mergeNotice({ title, family, model, cwd: source.config.cwd, file, messages: stats.messages }));
-  return { file };
+  console.log(`[session-mgr] Merged slot ${sourceId}(${source.sessionId}, ${family}) into slot ${targetId}${keep ? " (source kept open)" : ""}: ${stats.messages} messages → ${file}`);
+  await sendNotice(targetId, mergeNotice({ title, family, model, cwd: source.config.cwd, file, messages: stats.messages, keep }));
+  return { file, kept: keep };
 }
 
 /** After restoreSlots: nudge every slot that lost background tasks to the restart. */
@@ -1445,6 +1528,9 @@ export function pruneStaleSlots(maxAgeDays) {
   for (const [id, slot] of [...slots.entries()]) {
     if (id === 0) continue;
     if (slot.isGenerating) continue;
+    // A private chat destroys itself, data included; closing it here would
+    // leave its transcripts behind (SHE-244).
+    if (slot.config.private) continue;
     if (!slot.lastUsedAt || slot.lastUsedAt >= cutoff) continue;
     if (slot.agent) slot.agent.stop();
     slots.delete(id);
@@ -1490,8 +1576,11 @@ function writeTabsNow() {
     viewedAt: s.viewedAt || 0,
     answeredAt: s.answeredAt || 0,
     markedUnread: !!s.markedUnread,
-    ...(s.bgTasks?.length ? { bgTasks: s.bgTasks } : {}),
+    // Which machine the tasks run on: only that one resumes them (SHE-227).
+    ...(s.bgTasks?.length ? { bgTasks: s.bgTasks, bgHost: HOST } : {}),
     ...(s.needsOwner ? { needsOwner: s.needsOwner } : {}),
+    // The memory job reads this to skip a private chat (memory/reading.py).
+    ...(s.config.private ? { sessionTrail: s.sessionTrail } : {}),
     ...s.config,
   }));
   try { writeFileSync(TABS_FILE, JSON.stringify(data)); }
@@ -1573,6 +1662,8 @@ export function restoreSlots() {
     const slot = materializeSlot(s.id);
     if (s.model) slot.config.model = permittedModelOr(resolveModelId(s.model), `tab ${s.id} model`);
     if (s.cwd) slot.config.cwd = clampToWorkspaceLock(s.cwd);
+    if (s.private) slot.config.private = true;
+    if (Array.isArray(s.sessionTrail)) slot.sessionTrail.push(...s.sessionTrail.filter((x) => typeof x === "string"));
     slot.sessionId = s.sessionId || null;
     slot.sessionFamily = s.sessionFamily || null;
     slot.title = s.title || null;
@@ -1581,7 +1672,7 @@ export function restoreSlots() {
     slot.viewedAt = s.viewedAt || 0;
     slot.answeredAt = s.answeredAt || 0;
     slot.markedUnread = !!s.markedUnread;
-    slot.bgTasks = Array.isArray(s.bgTasks) ? s.bgTasks : [];
+    slot.bgTasks = tasksToResume(s, HOST);
     slot.needsOwner = s.needsOwner?.what ? s.needsOwner : null;
 
     // Load history and correct cwd from the session's authoritative record

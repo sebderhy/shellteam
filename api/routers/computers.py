@@ -16,6 +16,7 @@ COCKPIT_PORT = os.environ.get("AI_CHAT_PORT", "3456")
 from api.dependencies import get_current_user, require_trusted_origin
 from api.services import runtime as containers, activity, app_routes, ports, report_catalog, report_review, reports
 from api.services.exposure_policy import require_public_sharing
+from api.services.internal_auth import cockpit_headers
 from api.services.ratelimit import RateLimiter
 from api.models.schemas import ComputerStatus
 
@@ -298,7 +299,7 @@ async def proxy_ai_chat(path: str, request: Request, user: dict = Depends(get_cu
         resp = await client.request(
             request.method, url,
             content=body if body else None,
-            headers={"Content-Type": "application/json"} if body else {},
+            headers={**cockpit_headers(), **({"Content-Type": "application/json"} if body else {})},
         )
 
     content = resp.content
@@ -361,7 +362,7 @@ async def proxy_cockpit(path: str, request: Request, user: dict = Depends(get_cu
         resp = await client.request(
             request.method, url,
             content=body if body else None,
-            headers={"Content-Type": "application/json"} if body else {},
+            headers={**cockpit_headers(), **({"Content-Type": "application/json"} if body else {})},
         )
     headers = {k: v for k, v in resp.headers.items() if k.lower() not in _COCKPIT_HOP_HEADERS}
     return Response(content=resp.content, status_code=resp.status_code, headers=headers)

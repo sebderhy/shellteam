@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { splitContent } from "./attachments.mjs";
 import { closeSync, existsSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { CodingAgent } from "./coding-agent.mjs";
-import { codexHarnessEnv, codexLayerArgs, codexSecretEnv } from "./agent-layer.mjs";
+import { CodingAgent, subagentInput } from "./coding-agent.mjs";
+import { codexHarnessEnv, codexLayerArgs, codexModelProvider, codexSecretEnv } from "./agent-layer.mjs";
 import { cliModelForId, configArgsForId, contextLimitForId } from "./model-catalog.mjs";
 
 const STRIP_ENV_VARS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
@@ -14,8 +14,9 @@ const STRIP_ENV_VARS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
 // the window mid-turn and hit the unrecoverable "ran out of room" error before
 // any compaction fires. We pin the limit to a fraction of the model's real
 // window so compaction kicks in early, leaving headroom for the next turn.
-// Lower limit = compact sooner (the manual /compact path forces the extreme,
-// `=1`). See docs/decisions/20260710-codex-proactive-auto-compaction.md.
+// Lower limit = compact sooner. A manual /compact does not use this limit: it
+// asks Codex to compact (thread/compact/start, SHE-243). See
+// docs/decisions/20260710-codex-proactive-auto-compaction.md.
 const AUTO_COMPACT_FRACTION = 0.8;
 
 export function autoCompactLimitForModel(model) {
@@ -66,10 +67,6 @@ export function parseRolloutTokenInfo(tailText) {
   }
   return info;
 }
-
-// A prompt Codex ignores; used for forced-compaction turns (limit=1) where
-// the only goal is triggering compaction, not new work.
-const COMPACT_ACK_PROMPT = "briefly acknowledge";
 
 // Matches Codex's context-overflow failure, e.g. "Codex ran out of room in
 // the model's context window. Start a new thread or clear earlier history".
@@ -179,6 +176,42 @@ class AppServerConnection {
 }
 
 /**
+ * Delete a Codex thread the way Codex does (SHE-244): `thread/delete` on a
+ * short-lived app-server, so Codex removes its rollout and its index rows.
+ * Resolves when Codex has answered; rejects with its refusal.
+ */
+export function deleteCodexThread(threadId, { env = process.env, cwd = process.env.HOME } = {}) {
+  const child = spawn("codex", ["app-server", "--stdio"], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  const rpc = new AppServerConnection(child);
+  let buffer = "", stderr = "";
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk.toString();
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let message;
+      try { message = JSON.parse(line); } catch { continue; }
+      if (message.id != null && !message.method) rpc.settle(message);
+    }
+  });
+  child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-1000); });
+  const exited = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", () => { rpc.closed(); resolve(); });
+  });
+  const run = (async () => {
+    await rpc.request("initialize", { clientInfo: { name: "shellteam-cockpit", version: "1" }, capabilities: { experimentalApi: true } });
+    rpc.notify("initialized");
+    await rpc.request("thread/delete", { threadId });
+  })();
+  return run.then(
+    () => { child.stdin.end(); return exited; },
+    (err) => { child.stdin.end(); throw new Error(`${err.message}${stderr ? ` (${stderr.trim().slice(-300)})` : ""}`); },
+  );
+}
+
+/**
  * CodexAgent — drives the Codex CLI through `codex app-server` (its own
  * JSON-RPC client protocol) and translates its notifications into clean
  * protocol events.
@@ -218,6 +251,7 @@ export class CodexAgent extends CodingAgent {
     this._activeTurnId = null;      // the running app-server turn, steerable
     this._steered = [];             // mid-turn messages sent with turn/steer, not yet read
     this._steerSeq = 0;
+    this._subThreads = new Map();   // sub-agent thread id → { id: its Agent block, round, lastText } (SHE-245)
     this._turnTokenUsage = undefined; // last thread/tokenUsage of this turn
 
     // Strip Anthropic secrets from env
@@ -257,7 +291,7 @@ export class CodexAgent extends CodingAgent {
     if (text.trim() === "/compact") {
       this._compactTurn = true;
       this._compactEmitted = false;
-      this._spawnTurn(COMPACT_ACK_PROMPT);
+      this._spawnTurn("");   // _startThreadTurn sends thread/compact/start
       return;
     }
 
@@ -341,27 +375,26 @@ export class CodexAgent extends CodingAgent {
     // it with turn/steer like it does in the terminal (SHE-126).
     const args = ["app-server", "--stdio"];
 
-    if (this._compactTurn) {
-      // Manual /compact: force immediate compaction (limit of 1 → always over).
-      args.push("-c", "model_auto_compact_token_limit=1");
-    } else {
-      // Normal turn: compact proactively at a fraction of the window, well
-      // before the hard ceiling, so a heavy turn can't blow the context.
-      // Prefer the window Codex itself reported for this thread (rollout
-      // token_count events) — the catalog's marketed window can be HIGHER
-      // than the operative one (gpt-5.6: 400k marketed, 258400 operative),
-      // which put the limit past the wall so compaction never fired (SHE-66).
-      const observed = this._observedContextWindow();
-      const limit = observed
-        ? Math.floor(observed * AUTO_COMPACT_FRACTION)
-        : autoCompactLimitForModel(this._model);
-      args.push("-c", `model_auto_compact_token_limit=${limit}`);
-    }
+    // Compact proactively at a fraction of the window, well before the hard
+    // ceiling, so a heavy turn can't blow the context. Prefer the window Codex
+    // itself reported for this thread (rollout token_count events) — the
+    // catalog's marketed window can be HIGHER than the operative one (gpt-5.6:
+    // 400k marketed, 258400 operative), which put the limit past the wall so
+    // compaction never fired (SHE-66). A /compact turn takes the same limit:
+    // it used to force `=1`, and a model that kept working in that turn then
+    // compacted after every step (SHE-243).
+    const observed = this._observedContextWindow();
+    const limit = observed
+      ? Math.floor(observed * AUTO_COMPACT_FRACTION)
+      : autoCompactLimitForModel(this._model);
+    args.push("-c", `model_auto_compact_token_limit=${limit}`);
 
     args.push(
       ...codexLayerArgs(this._cwd, this._env), // ShellTeam's additive -c overrides (MCP, doc-fallback, provider)
       ...configArgsForId(this._model),
     );
+    // A private chat (SHE-244) never feeds Codex's own memories.
+    if (this._env?.SHELLTEAM_PRIVATE === "1") args.push("-c", "features.memories=false");
 
     this._isResuming = !!this._threadId;
     this._watchdogTriggered = false;
@@ -446,7 +479,7 @@ export class CodexAgent extends CodingAgent {
     });
   }
 
-  /** initialize → thread/start|resume → turn/start on a fresh app-server. */
+  /** initialize → thread/start|resume → turn/start (or thread/compact/start) on a fresh app-server. */
   async _startThreadTurn(proc, text, images) {
     // experimentalApi: Codex 0.150-0.158 only accept thread/resume's
     // excludeTurns with it, and without excludeTurns a resume ships the whole
@@ -462,12 +495,25 @@ export class CodexAgent extends CodingAgent {
       // == `--dangerously-bypass-approvals-and-sandbox`, which exec took.
       approvalPolicy: "never",
       sandbox: "danger-full-access",
+      // The provider this spawn runs with. Codex 0.177.1+ refuses to resume a
+      // thread whose recorded provider is not configured, and a chat switched
+      // from another agent before SHE-242 recorded none (in its file and in
+      // Codex's own thread index). Naming it here resumes those and stores the
+      // right one; accepted since 0.166, the oldest Codex we support.
+      modelProvider: codexModelProvider(this._env),
     };
     const { thread } = this._threadId
       ? await proc.rpc.request("thread/resume", { ...threadParams, threadId: this._threadId, excludeTurns: true })
       : await proc.rpc.request("thread/start", threadParams);
     if (this._process !== proc) return;
     this._processEvent({ type: "thread.started", thread_id: thread.id });
+    if (this._compactTurn) {
+      // Codex's own compaction (SHE-243): a turn holding one contextCompaction
+      // item and no model output; turn/started and turn/completed arrive as
+      // for any turn. Accepted since 0.166, the oldest Codex we support.
+      await proc.rpc.request("thread/compact/start", { threadId: thread.id });
+      return;
+    }
     const { turn } = await proc.rpc.request("turn/start", {
       threadId: thread.id,
       input: userInput(text, images),
@@ -613,6 +659,16 @@ export class CodexAgent extends CodingAgent {
       return;
     }
     if (this._process === proc) this._resetWatchdog();
+    // Codex streams every sub-agent's thread on its parent's connection
+    // (SHE-245). Only the chat's own thread is the chat: a sub-agent's words
+    // are not its answer, and a sub-agent's turn/completed must not end (and
+    // so interrupt) the chat's turn. A sub-agent working still counts as
+    // activity for the watchdog above: the main turn is waiting on it.
+    const threadId = message.params?.threadId;
+    if (threadId && this._threadId && threadId !== this._threadId) {
+      this._subAgentNotification(threadId, message.method, message.params);
+      return;
+    }
     const event = this._fromAppServer(message.method, message.params || {});
     if (event) this._processEvent(event);
     if (message.method === "turn/completed" && this._process === proc) this._endTurnProcess(proc);
@@ -631,6 +687,10 @@ export class CodexAgent extends CodingAgent {
         return { type: "turn.started" };
       case "item/started":
       case "item/completed":
+        if (params.item?.type === "collabAgentToolCall") {
+          if (method === "item/completed") this._subAgentSpawned(params.item);
+          return null;
+        }
         if (params.item?.type === "userMessage") {
           const read = this._steered.findIndex((s) => s.clientId === params.item.clientId);
           if (read >= 0) {
@@ -656,6 +716,7 @@ export class CodexAgent extends CodingAgent {
         const turn = params.turn || {};
         this._activeTurnId = null;
         this._requeueUnreadSteers();
+        this._closeSubAgents();
         if (turn.status === "failed") return { type: "turn.failed", error: { message: turnErrorMessage(turn.error) } };
         return { type: "turn.completed", usage: this._turnTokenUsage };
       }
@@ -667,6 +728,59 @@ export class CodexAgent extends CodingAgent {
       default:
         return null;
     }
+  }
+
+  /**
+   * A sub-agent shows as Claude's do (SHE-245, the shared lifecycle in
+   * coding-agent.mjs): one "Agent" block per sub-agent turn. It opens with the
+   * parent's spawnAgent call, or with the sub-agent's first event if that
+   * comes first.
+   */
+  _subAgentBlock(threadId) {
+    let sub = this._subThreads.get(threadId);
+    if (!sub || !this._subagents.has(sub.id)) {
+      const round = (sub?.round || 0) + 1;
+      sub = { id: `subagent-${threadId}-${round}`, round, lastText: "" };
+      this._subThreads.set(threadId, sub);
+      this.emit("tool_start", { id: sub.id, name: "Agent" });
+      this._subagentBegin(sub.id);
+    }
+    return sub;
+  }
+
+  _subAgentSpawned(item) {
+    if (item.tool !== "spawnAgent") return;
+    for (const threadId of item.receiverThreadIds || []) {
+      this.emit("tool_input", { id: this._subAgentBlock(threadId).id, input: subagentInput(item.prompt) });
+    }
+  }
+
+  _subAgentNotification(threadId, method, params) {
+    if (method === "item/started" && params.item?.type !== "userMessage") {
+      this._subagentStep(this._subAgentBlock(threadId).id);
+    } else if (method === "item/completed" && params.item?.type === "agentMessage") {
+      this._subAgentBlock(threadId).lastText = params.item.text || "";
+    } else if (method === "turn/completed") {
+      const sub = this._subThreads.get(threadId);
+      if (!sub || !this._subagents.has(sub.id)) return;
+      console.log(`[codex-agent] sub-agent thread ${threadId} finished a turn (${this._subagents.get(sub.id).steps} steps)`);
+      this._subAgentDone(sub.id, sub.lastText || "Done", params.turn?.status === "failed");
+    }
+  }
+
+  _subAgentDone(id, content, isError = false) {
+    this.emit("tool_result", { id, content, is_error: isError });
+    this._subagentEnd(id);
+  }
+
+  /** The chat's turn is over and its app-server closes: no sub-agent runs on. */
+  _closeSubAgents() {
+    for (const [threadId, sub] of this._subThreads) {
+      if (!this._subagents.has(sub.id)) continue;
+      console.warn(`[codex-agent] sub-agent thread ${threadId} still running when the turn ended — shown as stopped`);
+      this._subAgentDone(sub.id, "Stopped: the turn ended before this agent finished.", true);
+    }
+    this._subThreads.clear();
   }
 
   /** Close the finished turn's app-server so it exits and frees the thread. */
@@ -742,10 +856,11 @@ export class CodexAgent extends CodingAgent {
 
   // --- Context-overflow auto-recovery (SHE-66) ---
   // Once a thread is over the operative window, EVERY resume fails with "ran
-  // out of room" — but a forced-compaction resume (limit=1) still succeeds
-  // (verified on the live box: manual /compact recovered exactly this state).
-  // So instead of painting the error and leaving the session bricked, do what
-  // the user would: force-compact, then retry their message. Once per message.
+  // out of room" — but a compaction still succeeds (verified on the live box
+  // with the old forced-compaction turn; since SHE-243 it is Codex's own
+  // thread/compact/start). So instead of painting the error and leaving the
+  // session bricked, do what the user would: compact, then retry their
+  // message. Once per message.
 
   // --- Thread writer-lock conflict (SHE-102) ---
   // The spawn queue above serializes THIS instance's processes, but the lock
@@ -787,7 +902,7 @@ export class CodexAgent extends CodingAgent {
     this._recovery.phase = "compacting";
     this._compactTurn = true;
     this._compactEmitted = false;
-    this._spawnTurn(COMPACT_ACK_PROMPT);
+    this._spawnTurn("");
   }
 
   // --- Rollout-file token accounting (SHE-66/SHE-68) ---

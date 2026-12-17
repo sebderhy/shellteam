@@ -319,3 +319,63 @@ test("SHE-197: a dashboard message is judged only once the box settings are know
     "nothing is compared with the dashboard address before it is known");
   assert.match(js, /const boxReady = loadBoxInfo\(\)/, "one load, shared by startup and the listener");
 });
+
+// SHE-219: Seb moved "MusicJev" into a project and nothing happened. Claude Code
+// had deleted the session's transcript (30-day cleanup, before SHE-173 kept
+// copies), the move's handoff threw, and the error never reached him.
+test("a chat whose conversation file is gone still moves, from the saved copy when there is one", async () => {
+  const { CSF_DIR } = await import("../lib/portable/csf.mjs");
+  const id = nextSlot++;
+  const sid = `codex-thread-gone-${id}`;          // no history file on disk
+  sm.createSlot(id, { model: CODEX, cwd: HOME });
+  sm.setSessionId(id, sid);
+  // The copy a past handoff saved when it carried the chat INTO this session.
+  const carriedAt = Date.UTC(2026, 8, 25);
+  mkdirSync(CSF_DIR, { recursive: true });
+  writeFileSync(join(CSF_DIR, `csf_old-${id}.json`), JSON.stringify({
+    csf: 1,
+    session: { id: `csf_old-${id}`, cwd: HOME, title: "t", createdAt: carriedAt, source: {},
+      lineage: [{ family: "claude", nativeSessionId: "older", switchedAt: carriedAt - 1 }, { family: "codex", nativeSessionId: sid, switchedAt: carriedAt }],
+      target: { family: "codex", nativeSessionId: sid } },
+    events: [
+      { type: "message", role: "user", parts: [{ type: "text", text: "Remember MANGO-7" }] },
+      { type: "message", role: "assistant", parts: [{ type: "text", text: "OK" }] },
+    ],
+  }));
+
+  const moved = await sm.moveSlot(id, blog);
+  assert.ok(!moved.error, moved.error);
+  assert.equal(sm.getCwd(id), blog);
+  assert.notEqual(sm.getSessionId(id), sid);
+  const newFile = readFileSync(join(CODEX_HISTORY_DIR, `${sm.getSessionId(id)}.jsonl`), "utf8");
+  assert.ok(newFile.length > 0);
+  const marker = sm.getHistory(id).at(-1);
+  assert.equal(marker.event, "moved");
+  assert.equal(marker.recoveredFrom, carriedAt, "the chat says its conversation is the copy of that date");
+});
+
+test("a chat whose conversation file is gone and has no saved copy moves and starts fresh, saying so", async () => {
+  const id = nextSlot++;
+  sm.createSlot(id, { model: CODEX, cwd: HOME });
+  sm.setSessionId(id, `codex-thread-lost-${id}`);
+  const moved = await sm.moveSlot(id, blog);
+  assert.ok(!moved.error, moved.error);
+  assert.equal(sm.getCwd(id), blog);
+  assert.equal(sm.getSessionId(id), null, "nothing to resume: the next message starts fresh");
+  assert.equal(sm.getHistory(id).at(-1).lost, true);
+});
+
+test("the move dialog waits for the answer and shows a failure in itself", () => {
+  const src = readFileSync(join(PUBLIC, "projects.js"), "utf8");
+  const from = src.indexOf("const move = (path, createRepo) =>");
+  const move = src.slice(from, src.indexOf("const submit = () =>", from));
+  assert.doesNotMatch(move, /closeDialog\(\);/, "it no longer closes before the server answers");
+  assert.match(move, /pendingMove = \{ slot: slotId, fail, done: closeDialog \}/);
+  assert.match(src, /msg\.type === 'error' && msg\.kind === 'move'\) \{ pendingMove\.fail\(msg\.message\)/, "a move's error is shown in its dialog");
+  const app = readFileSync(join(PUBLIC, "app.js"), "utf8");
+  assert.match(app, /window\.Projects\?\.note\(msg, msgSlot\) === true && msg\.kind === 'move'\) return;/, "and not in the chat on screen");
+  const server = readFileSync(join(PUBLIC, "..", "server.mjs"), "utf8");
+  const at = server.indexOf('case "move_slot": {');
+  const moveCase = server.slice(at, server.indexOf("ensureProject(abs);", at));
+  assert.equal((moveCase.match(/type: "error", kind: "move"/g) || []).length, 4, "every refusal of a move says it is one");
+});

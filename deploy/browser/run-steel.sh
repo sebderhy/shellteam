@@ -36,6 +36,7 @@ PROFILE_DIR="/profile"
 
 DOCKER="${DOCKER:-docker}"
 name="" network="" publish="" volume="" memory="" cpus=""
+entry_args=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --image) echo "$STEEL_IMAGE"; exit 0 ;;
@@ -45,6 +46,12 @@ while [ $# -gt 0 ]; do
         --profile-volume) volume="$2"; shift 2 ;;
         --memory) memory="$2"; shift 2 ;;
         --cpus) cpus="$2"; shift 2 ;;
+        # Steel's image starts an nginx of its own in front of Chromium's
+        # debugging port (:9223), which ShellTeam never uses: everything goes
+        # through Steel's API. Its start-up check binds IPv6 and fails on
+        # networks without it (rootless Docker), sending the container into a
+        # restart loop. Steel's entrypoint has a flag to skip it.
+        --no-internal-nginx) entry_args+=(--no-nginx); shift ;;
         *) echo "run-steel.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -81,7 +88,7 @@ rm -f /profile/Singleton* /tmp/.X10-lock
 echo '{"AlwaysOpenPdfExternally": false}' > /etc/chromium/policies/managed/10_shellteam.json
 Xvfb :10 -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 &
 sleep 1
-exec /app/api/entrypoint.sh
+exec /app/api/entrypoint.sh "$@"
 BOOT_EOF
 
 args=(run -d --name "$name" --hostname shellteam-browser --restart unless-stopped
@@ -100,7 +107,8 @@ if [ -n "$volume" ]; then
     # Sign-ins live in the profile: on a volume they survive restarts and updates.
     args+=(-v "$volume:$PROFILE_DIR" -e "CHROME_USER_DATA_DIR=$PROFILE_DIR")
 fi
-args+=(--entrypoint sh "$STEEL_IMAGE" -c "$BOOT")
+# "boot" is $0 of the script; what follows reaches Steel's entrypoint as "$@".
+args+=(--entrypoint sh "$STEEL_IMAGE" -c "$BOOT" boot "${entry_args[@]}")
 
 # shellcheck disable=SC2086  # DOCKER may be "sudo docker"
 exec $DOCKER "${args[@]}"

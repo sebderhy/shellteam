@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- First, before any style: the theme (SHE-217). -->
+    <script src="theme.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Files</title>
@@ -21,8 +23,27 @@
             --blue: #60a5fa;
             --red: #f87171;
             --green: #22c55e;
+            --accent-text: var(--accent);
+            --hover: var(--hover);
             --font-head: 'Libre Franklin', system-ui, sans-serif;
             --font-mono: 'Spline Sans Mono', 'SF Mono', 'Cascadia Code', monospace;
+        }
+        /* The light theme (SHE-217). */
+        :root[data-theme="light"] {
+            --bg: #fbfaf7;
+            --surface: #f4f1ea;
+            --surface-el: #eae5da;
+            --text: #1c1915;
+            --text-muted: #5d564b;
+            --text-dim: #6b6256;
+            --accent: #f5a50b;
+            --accent-hover: #e8950a;
+            --accent-text: #1c1915;
+            --hover: rgba(40,30,12,0.06);
+            --border: rgba(40,30,12,0.14);
+            --blue: #1d4ed8;
+            --red: #c62828;
+            --green: #166534;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -49,12 +70,12 @@
             transition: all 0.12s ease; white-space: nowrap;
         }
         .tbtn:hover { border-color: var(--text-muted); color: var(--text); }
-        .tbtn:active { background: rgba(255,255,255,0.05); }
+        .tbtn:active { background: var(--hover); }
         /* A published file is world-readable — say so loudly, not subtly. */
-        .tbtn.is-public { color: var(--accent, #f59e0b); border-color: var(--accent, #f59e0b); }
+        .tbtn.is-public { color: var(--accent-text); border-color: var(--accent, #f59e0b); }
         .tbtn svg { width: 13px; height: 13px; }
-        .tbtn.primary { border-color: var(--accent); color: var(--accent); }
-        .tbtn.primary:hover { background: rgba(245,158,11,0.1); color: var(--accent-hover); }
+        .tbtn.primary { border-color: var(--accent); color: var(--accent-text); }
+        .tbtn.primary:hover { background: rgba(245,158,11,0.1); color: var(--accent-text); }
         .tbtn.danger:hover { border-color: var(--red); color: var(--red); }
         .toolbar-sep { width: 1px; height: 20px; background: var(--border); margin: 0 0.25rem; }
         .file-path-display {
@@ -90,11 +111,11 @@
             display: flex; align-items: center; justify-content: center;
             transition: all 0.12s;
         }
-        .sidebar-btn:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+        .sidebar-btn:hover { background: var(--hover); color: var(--text); }
         .sidebar-btn svg { width: 13px; height: 13px; }
         .tree { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0.25rem 0; }
         .tree::-webkit-scrollbar { width: 4px; }
-        .tree::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+        .tree::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 
         .tree-item {
             display: flex; align-items: center; gap: 0.3rem;
@@ -104,8 +125,8 @@
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
             width: 100%; border: 0; background: transparent; text-align: left;
         }
-        .tree-item:hover { background: rgba(255,255,255,0.03); }
-        .tree-item.active { background: rgba(245,158,11,0.08); color: var(--accent); }
+        .tree-item:hover { background: var(--hover); }
+        .tree-item.active { background: rgba(245,158,11,0.08); color: var(--accent-text); }
         .tree-item.selected-dir { background: rgba(96,165,250,0.08); color: var(--blue); }
         .tree-item.drag-over { background: rgba(96,165,250,0.15); outline: 1px dashed var(--blue); outline-offset: -1px; }
         .tree-item.dragging { opacity: 0.4; }
@@ -161,7 +182,7 @@
             transition: all 0.1s; width: 100%; border: 0; background: transparent;
             font-family: var(--font-head); text-align: left;
         }
-        .ctx-item:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+        .ctx-item:hover { background: var(--hover); color: var(--text); }
         .ctx-item.danger:hover { color: var(--red); }
         .ctx-item svg { width: 14px; height: 14px; }
 
@@ -201,7 +222,7 @@
             font-size: 0.78rem; color: var(--text-muted); transition: background 0.1s;
             width: 100%; border: 0; background: transparent; text-align: left;
         }
-        .move-item:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+        .move-item:hover { background: var(--hover); color: var(--text); }
         .move-item.selected { background: rgba(96,165,250,0.12); color: var(--blue); }
         .move-item svg { width: 14px; height: 14px; color: var(--blue); flex-shrink: 0; }
 
@@ -211,7 +232,7 @@
             background: rgba(245,158,11,0.05);
             border: 2px dashed var(--accent);
             display: none; align-items: center; justify-content: center;
-            font-size: 1rem; font-weight: 600; color: var(--accent);
+            font-size: 1rem; font-weight: 600; color: var(--accent-text);
         }
         .drag-overlay.show { display: flex; }
 
@@ -236,7 +257,7 @@
             color: var(--text-muted); cursor: pointer; flex-shrink: 0;
         }
         .sidebar-toggle svg { width: 16px; height: 16px; }
-        .sidebar-toggle:active { background: rgba(255,255,255,0.05); }
+        .sidebar-toggle:active { background: var(--hover); }
 
         /* Sidebar backdrop (mobile only) */
         .sidebar-backdrop {
@@ -657,8 +678,28 @@ require(['vs/editor/editor.main'], function () {
             'list.activeSelectionBackground': 'rgba(245,158,11,0.15)',
         },
     });
+    // The light theme's editor (SHE-217): paper, ink, amber only as a mark.
+    monaco.editor.defineTheme('shellteam-light', {
+        base: 'vs',
+        inherit: true,
+        rules: [],
+        colors: {
+            'editor.background': '#fbfaf7',
+            'editor.foreground': '#1c1915',
+            'editorCursor.foreground': '#b45309',
+            'editor.selectionBackground': 'rgba(245,165,11,0.28)',
+            'editor.lineHighlightBackground': '#f4f1ea',
+            'editorLineNumber.foreground': '#8a8172',
+            'editorLineNumber.activeForeground': '#1c1915',
+            'editorWidget.background': '#f4f1ea',
+            'editorWidget.border': '#ddd6c8',
+            'list.activeSelectionBackground': 'rgba(245,165,11,0.22)',
+        },
+    });
     monacoReady = true;
 });
+const monacoTheme = () => document.documentElement.dataset.theme === 'light' ? 'shellteam-light' : 'shellteam-dark';
+document.addEventListener('shellteam-theme', () => { if (monacoReady) monaco.editor.setTheme(monacoTheme()); });
 
 // --- Tree ---
 async function fetchDir(dirPath) {
@@ -896,7 +937,7 @@ function showEditor(text, language) {
     editor = monaco.editor.create(document.getElementById('editor-container'), {
         value: text,
         language,
-        theme: 'shellteam-dark',
+        theme: monacoTheme(),
         fontSize: 13,
         fontFamily: "'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace",
         minimap: { enabled: false },

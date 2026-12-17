@@ -124,7 +124,9 @@ function exportToClaude(csf, { cliVersion = "portable-sessions", model = "claude
 
 // --- Codex → ~/.codex/sessions/YYYY/MM/DD/rollout-<stamp>-<uuid7>.jsonl ---
 
-function exportToCodex(csf, { cliVersion = "0.142.4", root = HOME } = {}) {
+function exportToCodex(csf, { cliVersion = "0.142.4", root = HOME, modelProvider } = {}) {
+  // Codex 0.177.1+ refuses to resume a session without its provider (SHE-242).
+  if (!modelProvider) throw new Error("exportToCodex: modelProvider is required (the provider Codex runs with)");
   const { events, synthesized, toolCalls } = prepare(csf);
   const now = new Date();
   const sid = uuid7(now.getTime());
@@ -142,7 +144,7 @@ function exportToCodex(csf, { cliVersion = "0.142.4", root = HOME } = {}) {
   lines.push(JSON.stringify({
     timestamp: nowIso(),
     type: "session_meta",
-    payload: { id: sid, timestamp: nowIso(), cwd, originator: "shellteam_portable", cli_version: cliVersion, source: "exec" },
+    payload: { id: sid, timestamp: nowIso(), cwd, originator: "shellteam_portable", cli_version: cliVersion, source: "exec", model_provider: modelProvider },
   }));
 
   for (const ev of events) {

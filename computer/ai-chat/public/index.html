@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- First, before any style: the theme (SHE-217). -->
+    <script src="/theme.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
     <title>ShellTeam</title>
@@ -203,7 +205,7 @@
                             <button class="setup-btn" id="cc-oauth-code-btn" onclick="submitProviderOAuthCode('cc')">Connect</button>
                         </div>
                         <div class="setup-hint" style="text-align: center; margin-top: 12px;">
-                            <a href="#" id="cc-oauth-link" onclick="reopenProviderOAuth('cc'); return false;" style="color: var(--accent); text-decoration: none;">Open login page</a>
+                            <a href="#" id="cc-oauth-link" onclick="reopenProviderOAuth('cc'); return false;" style="color: var(--accent-text); text-decoration: none;">Open login page</a>
                         </div>
                     </div>
                     <div id="cc-oauth-success" class="hidden">
@@ -240,7 +242,7 @@
                         </div>
                         <div class="device-code-display" id="cdx-device-code"></div>
                         <div class="setup-hint" style="text-align: center; margin-top: 12px;">
-                            <a href="#" id="cdx-oauth-link" target="_top" style="color: var(--accent); text-decoration: none;">Open OpenAI sign-in page</a>
+                            <a href="#" id="cdx-oauth-link" target="_top" style="color: var(--accent-text); text-decoration: none;">Open OpenAI sign-in page</a>
                         </div>
                         <div class="setup-hint" style="text-align: center; margin-top: 12px; opacity: 0.6;">
                             <span class="device-code-spinner"></span> Waiting for authentication...
@@ -358,6 +360,8 @@
         <div class="pj-waiting" id="pjWaiting" role="status" hidden><i class="pj-dot wait"></i><span></span></div>
         <!-- The agent asked for the owner's turn in the browser and stopped
              (SHE-170): what it needs, and the button that gives them the browser. -->
+        <!-- A private chat (SHE-244): said above the composer, with its one action. -->
+        <div class="pj-waiting pj-private" id="pjPrivate" role="status" hidden><span>Private: nothing from this chat goes into memory. It is destroyed after a day unused.</span><button type="button" data-use="chat.destroy-banner">Destroy now</button></div>
         <div class="pj-waiting pj-needs-owner" id="pjNeedsOwner" role="status" hidden><i class="pj-dot ask"></i><span></span><button type="button" data-use="browser.ask-button"></button></div>
 
         <!-- Quote-to-comment review tray: stacked quote+comment pairs pulled from
@@ -439,6 +443,7 @@
 
     <!-- App modules (order matters) -->
     <script src="/use.js"></script>
+    <script src="/outbox.js"></script>
     <script src="/dropdown.js"></script>
     <script src="/quote-review.js"></script>
     <script src="/chat.js"></script>

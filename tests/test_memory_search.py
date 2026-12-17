@@ -344,3 +344,27 @@ def test_the_own_memory_setting_is_on_or_off(home):
     with pytest.raises(ValueError, match="agents_own_memory"):
         from api.services.memory.store import load_settings
         load_settings(root)
+
+
+def test_current_codex_rollouts_are_read(home):
+    """SHE-225: Codex CLI now writes what was said as item_completed events;
+    tool and reasoning items stay out."""
+    rollout = home / ".codex" / "sessions" / "2026" / "11" / "18" / "rollout-2.jsonl"
+    rollout.parent.mkdir(parents=True)
+    rollout.write_text("\n".join(json.dumps(l) for l in [
+        {"type": "session_meta", "payload": {"id": "codex-2", "cwd": str(home / "shellteam")}},
+        {"type": "event_msg", "timestamp": "2026-11-18T06:21:55Z", "payload": {
+            "type": "item_completed", "item": {"type": "UserMessage", "content": [
+                {"type": "text", "text": "Keep the walrus icon grey.", "text_elements": []}]}}},
+        {"type": "event_msg", "timestamp": "2026-11-18T06:21:56Z", "payload": {
+            "type": "item_completed", "item": {"type": "Reasoning", "content": [
+                {"type": "Text", "text": "walrus icon reasoning"}]}}},
+        {"type": "event_msg", "timestamp": "2026-11-18T06:21:57Z", "payload": {
+            "type": "item_completed", "item": {"type": "AgentMessage", "content": [
+                {"type": "Text", "text": "The walrus icon stays grey."}], "phase": "final_answer"}}},
+    ]) + "\n")
+
+    said = _texts(search.search(home, home / "shellteam", "walrus icon"), "conversations")
+    assert sorted(said) == sorted([
+        "the owner: Keep the walrus icon grey.",
+        "the agent: The walrus icon stays grey."])

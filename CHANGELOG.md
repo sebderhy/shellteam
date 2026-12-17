@@ -5,6 +5,111 @@ All notable changes to ShellTeam are documented here. Format:
 
 ## [Unreleased]
 
+## [0.1.69] - 2026-12-17
+
+### Added
+
+- **A light theme.** Settings, Appearance: Match my device (the default), Light
+  or Dark, for every ShellTeam screen. Terminals stay dark, because the agents
+  in them choose their colours for it.
+- **Private chats.** Start one with "Private" next to "New chat". Nothing from
+  it goes into memory: the nightly job and memory search skip it, and its agent
+  cannot leave memory notes (it still reads what memory already holds).
+  Destroying it deletes the conversation and what every agent saved of it on
+  this computer. It destroys itself after a day without use.
+- **Short replies on your phone.** With the full install, a message sent from a
+  phone asks the agent for a short reply, with a voice note when there is more
+  to say. The audio is made only when you tap play, and what it says stays in
+  the chat as text. Switch it off in Settings. A minimal install adds nothing
+  to your messages.
+- **A backup browser for sites that refuse yours.** Add a Browser Use key in
+  Settings and an agent that a site refuses can retry it in a Browser Use cloud
+  browser, for that chat only. On 45 everyday sites it opened 44, against 30
+  for the box's own browser. You watch it and take over from the Browser tab,
+  as usual. It is signed in to nothing (your sign-ins stay in your own
+  browser), costs about $0.06 an hour, and stops after 30 minutes at most.
+- **Install on a machine where you have no root** (a company VDI, a shared
+  server): `./install.sh --no-root`. It calls no root command, uses the tools
+  already on the machine and lists everything missing before changing anything
+  (`--no-root --plan` only checks). It always sets a strong token. Reach it
+  over an SSH tunnel, or directly on a private network with
+  `--lan-host <name>`, by short name and full name alike. Rootless Docker works
+  for the browser. Updates stay no-root. INSTALL.md §4.6.
+- **Up to 30 chats open at once** (was 20).
+- **Share to ShellTeam from your phone.** In WhatsApp (or any app), long-press
+  a voice note, a photo, a file or a link, tap Share, then ShellTeam. It asks
+  which chat it is for and attaches it there. Needs the installed app (Android);
+  if ShellTeam does not appear in the share menu yet, open the app once, or
+  install it again from the browser's menu.
+
+### Changed
+- **GPT-6.3 Astra** (released 11 Dec) replaces GPT-6.2 Astra in the Codex
+  models, at the same price and effort. Open chats on GPT-6.2 Astra move to it
+  on their own. It needs Codex 0.177.1 or newer: boxes with automatic updates
+  get it overnight; otherwise run `npm install -g @openai/codex@latest`.
+- **Compacting a Codex chat no longer loops.** Compact now asks Codex to
+  compact the chat directly. Before, it ran a short model turn under a tiny
+  limit, and a model that kept working in that turn compacted again after
+  every step.
+- **Switching a chat to Codex works again on Codex 0.177.** Codex 0.177
+  refused to continue a chat switched from another agent ("This chat uses
+  model provider "", which is no longer configured"). New switches are fixed,
+  and chats switched earlier are repaired the next time they continue.
+- **GPT-6.2 Astra and GPT-6.2 Sol** (released 17 Nov) replace GPT-6 Astra and
+  GPT-6.1 Sol in the Codex models, at the same efforts. Astra is 20% cheaper;
+  Sol keeps its price and is the Codex default. Open chats on the old models
+  move to the new ones on their own. They need Codex 0.166 or newer: boxes
+  with automatic updates get it overnight; otherwise run
+  `npm install -g @openai/codex@latest`.
+- **The file server no longer uses a port.** `FILE_PORT` is gone from `.env`,
+  and the installer no longer needs root to let nginx bind port 80.
+
+### Security
+
+- **Safe on a machine other people can log in to** (a company VDI, a shared
+  server). The cockpit, the file server and the control plane each trusted any
+  request from the machine itself, so another account on it could open a shell
+  as you or read your files. Each now checks a credential: the cockpit on its
+  own socket, the file server by listening on a private unix socket instead of
+  a port, and the control plane by asking the box for the same sign-in as
+  anyone else. Nothing changes on a box that is yours alone: no new sign-in, no
+  new setting. Not covered: the browser module, which stays unsafe to enable on
+  a shared machine (see SECURITY.md).
+- **"Restart ShellTeam" applies a changed deployment.** After a pull that
+  changed a service file or the file server's config, the button re-runs the
+  installer's apply step instead of restarting new code against old config.
+
+### Fixed
+
+- **A Codex chat that starts sub-agents answers for itself.** Codex sends
+  its sub-agents' work over the same connection as the chat. The cockpit
+  showed their messages as the chat's own. When a sub-agent finished, the
+  cockpit ended the chat's turn, which cut the main agent off mid-answer and
+  left the sub-agent's report standing as the reply. The cockpit now follows
+  only the chat's own conversation, and shows each sub-agent as Claude's are
+  shown: one "Agent" line that says it is working, then done. Antigravity's
+  sub-agents get the same line. All three share one implementation.
+- **The localhost tunnel hint forwards both ports.** The installer suggested
+  an SSH tunnel for the dashboard port only, which left the Agents tab blank.
+- **The cockpit says so when Node is too old** and does not start, instead of
+  failing later in whichever feature first needed the newer one. The required
+  version is declared for npm too.
+- **The test suites pass on a box that uses a company gateway.** They read the
+  developer's own gateway settings and failed.
+- **A home folder shared by two machines no longer crosses their work.** On a
+  company network one home is often mounted on several machines. A cockpit
+  started on a second machine took the first one's running tasks for dead and
+  resumed them on the wrong machine, and both rewrote one list of open chats.
+  One machine now holds the cockpit's state at a time (the second one says so
+  and does not start), and a task is only ever resumed on the machine it ran on.
+- **Memory reads current Codex conversations again.** Recent Codex CLIs write what was said in a new format that memory skipped, so nothing said to Codex was being remembered.
+- **Moving a chat into a project no longer silently does nothing.** The move
+  dialog waits for the answer and shows a failure in itself. A chat whose
+  conversation file the agent had deleted still moves: from the last copy
+  ShellTeam saved when there is one (the chat says its date), or fresh, saying so.
+- **A key rotation can restart your own service even if its name starts with
+  "shellteam-".** Only ShellTeam's own services are protected now.
+
 ## [0.1.68] - 2026-11-16
 
 ### Fixed

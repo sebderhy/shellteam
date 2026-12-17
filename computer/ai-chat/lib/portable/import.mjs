@@ -11,9 +11,10 @@
  * beats N native importers.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { findSessionFile, readSessionForReplay } from "../history.mjs";
-import { protocolToCsf, deriveTitle, CSF_VERSION, uuid4 } from "./csf.mjs";
+import { protocolToCsf, deriveTitle, CSF_VERSION, CSF_DIR, uuid4 } from "./csf.mjs";
 
 /**
  * Import a source session (identified by its native/cockpit session id) into a
@@ -31,9 +32,20 @@ import { protocolToCsf, deriveTitle, CSF_VERSION, uuid4 } from "./csf.mjs";
 export function importSession({ sessionId, family, model, cwd, cliVersion = null }) {
   const sessionFile = findSessionFile(sessionId);
   if (!sessionFile || !existsSync(sessionFile)) {
-    throw new Error(
-      `Cannot locate the source session file for ${family} session ${sessionId} — nothing to translate.`,
+    // The CLI deleted it (Claude Code's 30-day cleanup, SHE-219). A past
+    // handoff that carried the chat INTO this session saved the conversation
+    // as it stood then: better than nothing, and the caller says its date.
+    const saved = savedCopyOf(sessionId);
+    if (saved) {
+      console.warn(`[portable] ${family} session ${sessionId} is gone from disk; recovered the copy saved on ${new Date(saved.at).toISOString()} (${saved.path})`);
+      const csf = { ...saved.csf, session: { ...saved.csf.session, id: `csf_${uuid4()}`, lineage: [...saved.csf.session.lineage] } };
+      return { csf, stats: statsOf(csf.events), sourceFile: saved.path, recoveredFrom: saved.at };
+    }
+    const err = new Error(
+      `Cannot locate the source session file for ${family} session ${sessionId}, and no saved copy of it: nothing to translate.`,
     );
+    err.code = "SESSION_GONE";
+    throw err;
   }
 
   const messages = readSessionForReplay(sessionFile);
@@ -53,7 +65,11 @@ export function importSession({ sessionId, family, model, cwd, cliVersion = null
     events,
   };
 
-  const stats = {
+  return { csf, stats: statsOf(events), sourceFile: sessionFile };
+}
+
+function statsOf(events) {
+  return {
     events: events.length,
     messages: events.filter((e) => e.type === "message").length,
     toolCalls: events.reduce(
@@ -62,5 +78,28 @@ export function importSession({ sessionId, family, model, cwd, cliVersion = null
       0,
     ),
   };
-  return { csf, stats, sourceFile: sessionFile };
+}
+
+/**
+ * The latest saved CSF whose lineage carried a conversation INTO `sessionId`
+ * (its content as of that switch), or null. `at` is when it was carried.
+ */
+function savedCopyOf(sessionId) {
+  let names;
+  try { names = readdirSync(CSF_DIR).filter((n) => n.endsWith(".json")); } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+  let best = null;
+  for (const name of names) {
+    const path = join(CSF_DIR, name);
+    let csf;
+    try { csf = JSON.parse(readFileSync(path, "utf8")); } catch (err) {
+      console.warn(`[portable] skipping unreadable saved session ${path}: ${err.message}`);
+      continue;
+    }
+    const hop = (csf.session?.lineage || []).find((l) => l.nativeSessionId === sessionId);
+    if (hop && (!best || hop.switchedAt > best.at)) best = { csf, path, at: hop.switchedAt };
+  }
+  return best;
 }

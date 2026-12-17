@@ -79,7 +79,7 @@ class TestNoIndex:
 
     @respx.mock
     def test_served_home_file_carries_noindex_header(self):
-        respx.get("http://127.0.0.1:80/reports/pub.html").mock(
+        respx.get("http://file-server/reports/pub.html").mock(
             return_value=httpx.Response(200, text="<h1>report</h1>",
                                         headers={"content-type": "text/html"})
         )

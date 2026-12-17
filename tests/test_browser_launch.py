@@ -74,7 +74,8 @@ def test_the_browser_is_windowed_and_honest(tmp_path):
     boot = argv[argv.index("-c") + 1]
     assert "Xvfb :10 -screen 0 1920x1080x24" in boot, "a real window needs a display; the image does not start one"
     assert '{"AlwaysOpenPdfExternally": false}' in boot, "the PDF viewer stays on: an ordinary Chrome has plugins"
-    assert boot.rstrip().endswith("exec /app/api/entrypoint.sh")
+    # "$@": the launch script may hand Steel's entrypoint a flag (SHE-228).
+    assert boot.rstrip().endswith('exec /app/api/entrypoint.sh "$@"')
     assert _values(argv, "--entrypoint") == ["sh"]
 
 

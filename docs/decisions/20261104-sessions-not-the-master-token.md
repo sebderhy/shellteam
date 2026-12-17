@@ -32,7 +32,9 @@ master credential, and a single cookie was enough for a root shell.
 1. **Sessions, not the master, in the cookie.** `api/services/sessions.py` owns
    `DATA_DIR/<owner>/sessions.json` (0600). Login, enrollment and `/?token=` mint
    `s1.<id>.<secret>`; only `sha256(secret)` is stored. Sessions expire
-   (`SESSION_TTL_DAYS`, default 14, absolute), can be revoked one by one
+   (`SESSION_TTL_DAYS`, default 14, absolute; since 2026-12-11 renewed by use
+   with a 90-day hard limit, see 20261211-sign-ins-stay-valid-while-used.md),
+   can be revoked one by one
    (`POST /api/auth/logout`) or all at once (`POST /api/auth/logout-all`,
    Settings, Devices, "Log out everywhere"). The store carries an HMAC "epoch"
    of the current master: rotating `OWNER_TOKEN` revokes every session on the

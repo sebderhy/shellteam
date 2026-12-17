@@ -41,10 +41,16 @@ directly: install packages, manage services, run servers, edit anything.
 |---|---|
 | **Portable sessions** | Switch the *same conversation* to another vendor's agent mid-task, from a dropdown — context carries over natively. No other tool does this. |
 | **One cockpit, four agents** | Drive Claude Code / Codex / Antigravity / Pi side by side: stream output, steer mid-task, interrupt, rewind, fork, compact, run parallel tabs. |
-| **A live URL for everything** | An agent builds an app on `localhost:3000` → it's reachable from any device. Every file in `$HOME` gets a URL (owner-gated; `~/public` is public). |
+| **Projects, not a pile of tabs** | Chats are grouped by project in one column, each with what it is doing in a word ("Working", "Waiting", "Needs you"). Move a chat into a project and it keeps its history; merge two chats; Ctrl K jumps anywhere. |
+| **Included open models** | Pi runs GLM 5.3, Kimi K3.1 Pro and GLM 5.3 Flash on a Fireworks key, for when you want to own your intelligence or spare your subscription. |
+| **A live URL for everything** | An agent builds an app on `localhost:3000` → it's reachable from any device. Every file in `$HOME` gets a URL, private to you; nothing is public until you publish it. |
+| **Reports beside the chat** | Agents hand over results as HTML reports that open next to the conversation. Point at any part of one to comment on it. |
 | **Your subscriptions, not API keys** | Sign in with the Claude / Codex plans you already pay for. API keys are optional (headless/CI). |
-| **Phone-ready** | Voice input, paste-a-screenshot, readable diffs and tables on a 6-inch screen — check on a build from anywhere. |
+| **Phone-ready** | Voice input, replies read out loud, paste-a-screenshot, readable diffs and tables on a 6-inch screen — check on a build from anywhere. |
+| **Light or dark** | Follows your device by default; pick Light or Dark in Settings. |
 | **Web terminal** | xterm.js wired to a real shell on the box. |
+| **Secrets, entered once** | Paste each API key once in Settings → Secrets. Agents use keys by name and never see the values; replacing a key updates every app that uses it. |
+| **A browser you can take over** | With `--full`, agents drive a real Chromium you watch live beside the chat. At a sign-in or a bot check the agent stops and hands you the browser; one click hands it back. |
 | **Apps over MCP** | Bring your own MCP servers, or flip on Composio with one key for 500+ app connections (the dashboard's Apps tab connects them). Off by default. |
 
 ---
@@ -89,11 +95,12 @@ Install modes:
 ./install.sh --full           # the full harness: persona + browser + dreaming modules
 ```
 
-The installer provisions dependencies (Node 22, uv/Python, nginx, the coding-agent
+The installer provisions dependencies (Node 22.19+, uv/Python, nginx, the coding-agent
 CLIs), writes `.env` (auto-generating the HMAC secret), and installs + starts the
 `systemd --user` services. It's idempotent — safe to re-run after pulling updates.
 
-Then add at least one LLM key to `.env` and restart:
+Then sign in to your coding agents from the cockpit, or add an LLM key to `.env`
+and restart:
 
 ```bash
 $EDITOR .env            # set ANTHROPIC_API_KEY / OPENAI_API_KEY (or sign in with
@@ -102,7 +109,8 @@ systemctl --user restart shellteam-api shellteam-ai-chat
 ```
 
 Open the dashboard at **http://127.0.0.1:8000** — a tabbed shell (Agents · Terminal
-· Files · Browser · Settings — plus **Knowledge** with the dreaming module). The
+· Files · Apps · Settings, plus **Reports** once an agent has written one,
+**Browser** with the browser module and **Knowledge** with the dreaming module). The
 **Agents** tab is the cockpit; the web terminal is the **Terminal** tab (also at
 **/terminal**).
 
@@ -125,7 +133,8 @@ and deliver results as **HTML reports** that open right next to the chat:
 
 The full harness is three modules: **persona** (the prompts & skills layer
 above), **browser** (a loopback [Steel](https://github.com/steel-dev/steel-browser)
-container the agents can drive — the one Docker dependency), and **dreaming**
+container the agents can drive and you can watch or take over — the one Docker
+dependency), and **dreaming**
 (nightly knowledge consolidation: the box distils
 each day's sessions into a per-folder knowledge tree on your own Claude
 subscription, agents spawn already knowing their project, and the dashboard
@@ -177,6 +186,10 @@ Key variables:
 | `ELEVENLABS_API_KEY` | Voice in the cockpit, both ways: dictating to an agent, and having its replies read out loud. |
 | `COMPOSIO_API_KEY` | Optional — enables Composio's 500+ app integrations over MCP. |
 | `LINEAR_API_KEY` | Needed by the `linear` module (Linear MCP). |
+
+The Fireworks, ElevenLabs, Composio and Linear keys can also be pasted in
+**Settings → Secrets**: each is checked with its provider and used at once, no
+restart.
 
 ---
 

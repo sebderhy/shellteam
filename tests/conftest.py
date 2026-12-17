@@ -23,7 +23,7 @@ atexit.register(shutil.rmtree, os.environ["DATA_DIR"], ignore_errors=True)
 # FILE_PORT=8081 broke `_is_public_path`, OWNER_USERNAME=seb broke assertions.
 os.environ["APP_DOMAIN"] = "localhost"
 os.environ["VPS_IP"] = ""
-os.environ["FILE_PORT"] = "80"
+
 os.environ["API_PORT"] = "8000"
 os.environ["AI_CHAT_PORT"] = "3456"
 os.environ["RUNTIME"] = "native"  # the OSS default; docker-backend tests import containers directly
@@ -50,6 +50,13 @@ os.environ["OWNER_TOKEN"] = "fake-jwt-token"
 # and red in clean CI. `make_token`/`verify` in api.services.internal_auth both
 # derive from this value, so a fixed test secret keeps them mutually consistent.
 os.environ["SHELLTEAM_AI_TOKEN"] = "test-internal-ai-secret"
+
+# A company LLM gateway in the developer's own environment (the setup the docs
+# recommend at work) must not change what the suite asserts: with these set,
+# the dreaming engine keeps metered keys it otherwise strips (SHE-228). Tests
+# about the gateway set them themselves.
+for _gateway_var in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "OPENAI_BASE_URL"):
+    os.environ[_gateway_var] = ""
 
 # Hard-set to "" (present-but-falsy, so load_dotenv can't refill it — see the
 # notify-vars note below): with an ambient/`.env` COMPOSIO_API_KEY the

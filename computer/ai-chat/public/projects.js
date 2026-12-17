@@ -30,6 +30,7 @@ const Projects = (() => {
     const browserClosed = new Set();   // chats where the owner closed it: it stays closed
     let renamingProject = null;
     let dragSlot = null;
+    let pendingMove = null;            // the move dialog waiting for the server's answer (SHE-219)
     let reportsCache = null;           // for the jump box, fetched by the dashboard
     const pendingAdds = new Map();     // nonce -> callback(project_added message)
     const showOlder = new Set();       // group keys whose older chats are unfolded
@@ -185,7 +186,7 @@ const Projects = (() => {
         const name = escHtml(slotDisplayLabel(slot));
         return `<div class="pj-ag ${st.kind}${active ? ' on' : ''}" data-slot="${slot.id}" draggable="true" role="listitem">
             <button class="pj-ag-open" type="button" data-use="chat.open" title="${escHtml(slotMetaSummary(slot))}" aria-current="${active}">
-                <i class="pj-dot ${st.kind}"></i><span class="pj-ag-name">${name}</span><span class="pj-ag-state">${escHtml(st.text)}</span>
+                <i class="pj-dot ${st.kind}"></i>${slot.private ? `<span class="pj-lock" title="Private chat">${icon('key')}</span>` : ''}<span class="pj-ag-name">${name}</span><span class="pj-ag-state">${escHtml(st.text)}</span>
             </button>
             <button class="pj-ag-more" type="button" data-use="chat.row-menu" aria-label="Actions for ${name}" title="Rename, move, close">${icon('more')}</button>
         </div>`;
@@ -199,7 +200,9 @@ const Projects = (() => {
         // Starting an agent is a daily action: a line of its own under each
         // project, always in sight, never a small plus that shows on hover.
         const newLine = (path, label) => S.workspaceLock && !path ? ''
-            : `<button class="pj-new" type="button" data-new="${escHtml(path)}" data-use="${path ? 'agent.new' : 'chat.new-general'}">${icon('plus')}${label}</button>`;
+            : `<div class="pj-new-row"><button class="pj-new" type="button" data-new="${escHtml(path)}" data-use="${path ? 'agent.new' : 'chat.new-general'}">${icon('plus')}${label}</button>`
+            // A private chat (SHE-244) starts from the same line.
+            + `<button class="pj-new-private" type="button" data-new="${escHtml(path)}" data-private="1" data-use="agent.new-private" title="A private chat: nothing from it goes into memory, and it is destroyed after a day unused">${icon('key')}Private</button></div>`;
         if (!g.project) {
             return `<section class="pj-group pj-loose" data-group="">
                 <div class="pj-loose-head"><span class="pj-name">${GENERAL}</span><span class="pj-path" title="Chats in your home folder, not in a project">~</span></div>
@@ -290,6 +293,7 @@ const Projects = (() => {
         need.hidden = !slot.needsOwner;
         need.querySelector('span').textContent = slot.needsOwner ? `Needs you in the browser: ${slot.needsOwner}` : '';
         need.querySelector('button').textContent = browser?.control === 'owner' ? 'Hand back' : 'Take control';
+        document.getElementById('pjPrivate').hidden = !slot.private;
         const line = waitingLine(slot);
         const waitEl = document.getElementById('pjWaiting');
         waitEl.hidden = !line;
@@ -315,8 +319,10 @@ const Projects = (() => {
             row('chat.rewind', 'r', 'rewind', 'Rewind', rewindSession),
             row('chat.fork', 'f', 'fork', 'Fork', forkSession),
             row('chat.new', 'n', 'plus', 'New chat here', newSession, { title: 'Starts over in this place. The conversation stays in Resume.' }),
+            row('chat.new-private', 'p', 'key', 'New private chat here', () => newAgentIn(slot.config?.cwd || BOX.home, { private: true }), { title: 'Nothing from it goes into memory. It is destroyed after a day unused.' }),
             row('chat.resume', 's', 'clock', 'Resume a past session', showSessionPicker),
-            sessionSlots.length > 1 ? row('chat.close', 'o', 'close', 'Close this chat', () => closeSessionTab(activeSlotId)) : null,
+            slot.private ? row('chat.destroy', 'd', 'close', 'Destroy this chat', () => openDestroyDialog(activeSlotId))
+                : sessionSlots.length > 1 ? row('chat.close', 'o', 'close', 'Close this chat', () => closeSessionTab(activeSlotId)) : null,
             'sep',
             // On a phone the header has no room for these: they live here. (A
             // chat's reports are a header button at every width: SHE-215.)
@@ -404,11 +410,11 @@ const Projects = (() => {
         return p && kind !== 'browser' ? `${label} · ${p.name}` : label;
     }
 
-    function newAgentIn(path) {
+    function newAgentIn(path, { private: priv = false } = {}) {
         if (collapsed.delete(path)) saveCollapsed();
         if (shell.tab !== 'agents') { shell.tab = 'agents'; post('tool-close'); }
         document.documentElement.classList.remove('pj-list-open');
-        addSessionTab({ cwd: path || BOX.home });
+        addSessionTab({ cwd: path || BOX.home, private: priv });
         E.input.focus();
     }
 
@@ -499,7 +505,8 @@ const Projects = (() => {
             ['Fork', () => forkTab(slotId)],
         ];
         for (const other of siblings) items.push([`Merge into "${slotDisplayLabel(other)}"`, () => mergeTabs(slotId, other.id)]);
-        if (sessionSlots.length > 1) items.push(['Close', () => closeSessionTab(slotId)]);
+        if (slot.private) items.push(['Destroy', () => openDestroyDialog(slotId)]);
+        else if (sessionSlots.length > 1) items.push(['Close', () => closeSessionTab(slotId)]);
         popMenu(items, x, y);
     }
 
@@ -510,6 +517,7 @@ const Projects = (() => {
         const busy = sessionSlots.some(s => projectOf(s) === p);
         popMenu([
             ['New agent here', () => newAgentIn(path)],
+            ['New private agent here', () => newAgentIn(path, { private: true })],
             ['Rename', () => beginRenameProject(path)],
             ['Move up', () => moveProject(path, -1), i === 0 ? 'Already first' : ''],
             ['Move down', () => moveProject(path, 1), i === projects.length - 1 ? 'Already last' : ''],
@@ -521,7 +529,7 @@ const Projects = (() => {
     // ── Dialogs ─────────────────────────────────────────────────────────────
 
     let dialogEl = null;
-    function closeDialog() { dialogEl?.remove(); dialogEl = null; }
+    function closeDialog() { const onClose = dialogEl?.firstElementChild?._onClose; dialogEl?.remove(); dialogEl = null; onClose?.(); }
     function openDialog(html, { wide = false } = {}) {
         closeDialog();
         closeTabMenu();
@@ -686,9 +694,13 @@ const Projects = (() => {
         };
         const fail = (text) => { go.disabled = false; go.textContent = 'Move'; dialogError(box, text); };
         const move = (path, createRepo) => {
-            // The server answers with slot_moved (success) or an error for this slot.
+            // The dialog stays open until the server answers: slot_moved closes
+            // it, an error is shown in it (SHE-219: it closed at once, and a
+            // failure went to whatever chat was on screen, so nothing seemed
+            // to happen).
+            go.disabled = true; go.textContent = 'Moving...';
+            pendingMove = { slot: slotId, fail, done: closeDialog };
             send({ type: 'move_slot', slot: slotId, cwd: path, moveIn: moveIn.checked, createRepo });
-            closeDialog();
             if (collapsed.delete(path)) saveCollapsed();
         };
         const submit = () => {
@@ -754,25 +766,27 @@ const Projects = (() => {
         });
     }
 
-    function openJump() {
+    /** Ctrl+K. Also the "which chat?" question of a share: then `opts` gives
+     *  its own items, wording, and what happens on a pick or a close. */
+    function openJump(opts = {}) {
         if (EMBEDDED && !reportsCache) post('reports-list');
         if (!S.workspaceLock) send({ type: 'list_workspaces' });
         const box = openDialog(`
-            <div class="pj-jump-in">${icon('search')}<input id="pjJumpInput" type="text" placeholder="Jump to an agent, a project or a report" autocomplete="off" aria-label="Jump to" aria-controls="pjJumpList"></div>
+            <div class="pj-jump-in">${icon('search')}<input id="pjJumpInput" type="text" placeholder="${escHtml(opts.placeholder || 'Jump to an agent, a project or a report')}" autocomplete="off" aria-label="${escHtml(opts.placeholder || 'Jump to')}" aria-controls="pjJumpList"></div>
             <div class="pj-jump-list" id="pjJumpList" role="listbox"></div>`, { wide: true });
         box.classList.add('pj-jump');
         const input = box.querySelector('input'), list = box.querySelector('#pjJumpList');
         let shown = [], at = 0;
         const draw = () => {
             const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-            shown = jumpItems().filter(it => words.every(w => `${it.label} ${it.sub}`.toLowerCase().includes(w))).slice(0, 60);
+            shown = (opts.items || jumpItems()).filter(it => words.every(w => `${it.label} ${it.sub}`.toLowerCase().includes(w))).slice(0, 60);
             at = Math.min(at, Math.max(0, shown.length - 1));
             list.innerHTML = shown.length ? shown.map((it, i) => `<button type="button" role="option" class="pj-jump-item${i === at ? ' on' : ''}" data-i="${i}" aria-selected="${i === at}">
                 ${it.icon ? icon(it.icon) : `<i class="pj-dot ${it.kind}"></i>`}<span class="pj-jump-label">${escHtml(it.label)}</span><span class="pj-jump-sub">${escHtml(it.sub)}</span>${it.tag ? `<span class="pj-ag-state ${it.kind}">${escHtml(it.tag)}</span>` : ''}</button>`).join('')
                 : '<div class="pj-none">Nothing matches</div>';
             list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
         };
-        const run = (i) => { const it = shown[i]; if (!it) return; closeDialog(); it.run(); };
+        const run = (i) => { const it = shown[i]; if (!it) return; box._onClose = null; closeDialog(); it.run(); opts.onPick?.(); };
         input.addEventListener('input', () => { at = 0; draw(); });
         input.addEventListener('keydown', (e) => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % (shown.length || 1); draw(); }
@@ -780,8 +794,10 @@ const Projects = (() => {
         });
         list.addEventListener('click', (e) => { const b = e.target.closest('.pj-jump-item'); if (b) run(Number(b.dataset.i)); });
         box._redraw = draw;
+        box._onClose = opts.onClose || null;
         draw();
-        input.focus();
+        // On a phone the keyboard would hide half the chats: a share is picked by tapping.
+        if (!(opts.items && isPhone())) input.focus();
     }
 
     function openTool(tab) {
@@ -789,6 +805,39 @@ const Projects = (() => {
         shell.tab = next;
         post(next === 'agents' ? 'tool-close' : 'tool-open', { tab: next });
         render();
+    }
+
+    // ── Share to ShellTeam (SHE-222) ────────────────────────────────────────
+    // Shared from a phone's share sheet (a WhatsApp voice note, a photo, a
+    // link), handed over by the dashboard. Asked once the chats are known:
+    // which chat is it for? Then it waits in that chat's message box.
+
+    let shareWaiting = null;
+    function takeShare(d) {
+        if (d.problem) { showError(d.problem); return; }
+        if (!d.files?.length && !d.text) return;
+        Use.count('share.received');
+        shareWaiting = d;
+        offerShare();
+    }
+    function offerShare() {
+        if (!shareWaiting || !_slotsSyncedThisConnection) return;
+        const share = shareWaiting;
+        shareWaiting = null;
+        const items = jumpItems().filter(it => !it.icon || it.label.startsWith('New agent in '));
+        items.push({ icon: 'plus', label: 'New agent', sub: `${GENERAL} ~`, run: () => newAgentIn(BOX.home) });
+        openJump({
+            items,
+            placeholder: `Which chat is ${shareWhat(share)} for?`,
+            onPick: () => attachShared(share),
+            onClose: () => attachShared(share),
+        });
+    }
+    function shareWhat({ files }) {
+        if (!files.length) return 'this';
+        if (files.length > 1) return `these ${files.length} files`;
+        const f = files[0];
+        return isAudioFile(f) ? 'this voice note' : f.type.startsWith('image/') ? 'this picture' : 'this file';
     }
 
     // ── First screen ────────────────────────────────────────────────────────
@@ -813,6 +862,8 @@ const Projects = (() => {
             control: browser?.control || 'agent',
             holder: holder ? slotDisplayLabel(holder) : (browser?.holder === 'terminal' ? 'An agent in the terminal' : ''),
             ask: asker ? { chat: slotDisplayLabel(asker), what: asker.needsOwner } : null,
+            // The chat browsing is on the backup browser: its live view (SHE-232).
+            backup: browser?.backup || null,
         });
     }
     function setBrowser(state) { browser = state; tellBrowserState(); render(); }
@@ -835,6 +886,10 @@ const Projects = (() => {
     // A question lights up, and clears, the moment it happens: status broadcasts
     // (which carry `asking`) are not sent on every event.
     function note(msg, slotId) {
+        if (pendingMove && msg.slot === pendingMove.slot) {
+            if (msg.type === 'slot_moved') { pendingMove.done(); pendingMove = null; }
+            else if (msg.type === 'error' && msg.kind === 'move') { pendingMove.fail(msg.message); pendingMove = null; return true; }
+        }
         const slot = slotById(slotId);
         if (!slot) return;
         if (msg.type === 'browser_event') {
@@ -859,6 +914,7 @@ const Projects = (() => {
             if (run) { shell.tab = 'agents'; render(); run(); }
         }
         else if (d.kind === 'reports-list') { reportsCache = d.reports || []; dialogEl?.firstElementChild._redraw?.(); }
+        else if (d.kind === 'share') takeShare(d);
     }
 
     function init() {
@@ -879,7 +935,7 @@ const Projects = (() => {
             const older = t.closest('[data-older]');
             if (older) { const k = older.dataset.older; showOlder.has(k) ? showOlder.delete(k) : showOlder.add(k); return render(); }
             const add = t.closest('[data-new]');
-            if (add) return newAgentIn(add.dataset.new);
+            if (add) return newAgentIn(add.dataset.new, { private: add.dataset.private === '1' });
             const more = t.closest('.pj-ag-more');
             if (more) { const r = more.getBoundingClientRect(); return agentMenu(Number(more.closest('.pj-ag').dataset.slot), r.left, r.bottom + 4); }
             const headMore = t.closest('.pj-head-more');
@@ -962,6 +1018,7 @@ const Projects = (() => {
             else toggleSide();
         });
         document.getElementById('pjNeeds').addEventListener('click', nextWaiting);
+        document.getElementById('pjPrivate').querySelector('button').addEventListener('click', () => openDestroyDialog(activeSlotId));
         document.getElementById('pjNeedsOwner').querySelector('button').addEventListener('click', () => {
             if (browser?.control === 'owner') return setControl(false);
             showBrowserFor(activeSlotId, { force: true });
@@ -1050,6 +1107,44 @@ const Projects = (() => {
         }, { passive: true });
     }
 
+    // Destroy a private chat (SHE-244): the conversation and what every agent
+    // saved of it on this computer. Not undoable, so it asks once.
+    function openDestroyDialog(slotId) {
+        const slot = slotById(slotId);
+        if (!slot?.private) return;
+        const name = escHtml(slotDisplayLabel(slot));
+        const box = openDialog(`
+            <h2>Destroy "${name}"?</h2>
+            <p class="pj-note">The conversation and everything the agent saved of it on this computer are deleted. It cannot be reopened.</p>
+            <div class="pj-actions"><button type="button" class="pj-btn" data-act="cancel">Cancel</button><button type="button" class="pj-btn primary danger" data-act="go" data-use="chat.destroy">Destroy</button></div>`);
+        box.querySelector('[data-act="cancel"]').onclick = closeDialog;
+        const go = box.querySelector('[data-act="go"]');
+        go.onclick = () => { closeDialog(); send({ type: 'destroy_tab', slot: slotId }); };
+        go.focus();
+    }
+
+    // Merge "from" into "into" (SHE-128). The owner may keep "from" open
+    // (SHE-240); the box remembers the last choice.
+    function openMergeDialog(from, into, onGo) {
+        const keep = localStorage.getItem('mergeKeep') === '1';
+        const box = openDialog(`
+            <h2>Merge "${escHtml(from)}" into "${escHtml(into)}"?</h2>
+            <p class="pj-note">"${escHtml(into)}" gets the whole conversation of "${escHtml(from)}" and carries on its work.</p>
+            <label class="pj-check"><input type="checkbox" id="pjMergeKeep" ${keep ? 'checked' : ''}><span><b>Keep "${escHtml(from)}" open</b>Otherwise it closes. You can reopen it from Resume.</span></label>
+            <div class="pj-actions"><button type="button" class="pj-btn" data-act="cancel">Cancel</button><button type="button" class="pj-btn primary" data-act="go">Merge</button></div>`);
+        const go = box.querySelector('[data-act="go"]');
+        const submit = () => {
+            const kept = box.querySelector('#pjMergeKeep').checked;
+            localStorage.setItem('mergeKeep', kept ? '1' : '0');
+            closeDialog();
+            onGo(kept);
+        };
+        box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type !== 'checkbox') { e.preventDefault(); submit(); } });
+        box.querySelector('[data-act="cancel"]').onclick = closeDialog;
+        go.onclick = submit;
+        go.focus();
+    }
+
     function openMoveDialogTo(slotId, path) {
         openMoveDialog(slotId);
         dialogEl?.querySelector(`.pj-target[data-path="${CSS.escape(path)}"]`)?.click();
@@ -1062,7 +1157,7 @@ const Projects = (() => {
     }
 
     init();
-    return { render, renderChatMenu, setProjects, setBrowser, note, onDashboardMessage, onProjectAdded, visibleOrder, openMoveDialog, projectOf, dragging: () => dragSlot !== null,
+    return { slotsSynced: offerShare, render, renderChatMenu, setProjects, setBrowser, note, onDashboardMessage, onProjectAdded, visibleOrder, openMoveDialog, openMergeDialog, openDestroyDialog, projectOf, dragging: () => dragSlot !== null,
         // What the owner sees for a chat, for tests and for the dashboard.
         stateOf, waitingLine, chatMenuRows };
 })();

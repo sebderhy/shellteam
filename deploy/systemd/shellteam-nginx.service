@@ -1,7 +1,7 @@
 # ShellTeam cloud-computer file server (nginx). Installed as a systemd --user
 # unit by install.sh, which substitutes the @TOKENS@ below. Serves $HOME (with
-# dotfiles blocked) on port 80. A --user unit can bind 80 because install.sh
-# grants the nginx binary cap_net_bind_service.
+# dotfiles blocked) on a unix socket in the owner's runtime dir (%t, 0700 and
+# per machine), so no other account on the machine can reach it.
 [Unit]
 Description=ShellTeam file server (nginx)
 After=network-online.target
@@ -10,6 +10,8 @@ Wants=network-online.target
 [Service]
 Type=forking
 PIDFile=@STATE@/nginx.pid
+# nginx does not remove its socket after a crash, and refuses to bind over it.
+ExecStartPre=/bin/sh -c 'mkdir -p -m 700 %t/shellteam && rm -f %t/shellteam/files.sock'
 ExecStartPre=@NGINX@ -t -c @REPO@/deploy/nginx/shellteam.conf
 ExecStart=@NGINX@ -c @REPO@/deploy/nginx/shellteam.conf
 ExecReload=@NGINX@ -s reload -c @REPO@/deploy/nginx/shellteam.conf

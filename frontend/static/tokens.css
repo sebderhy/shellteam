@@ -34,6 +34,9 @@
     --negative:        oklch(0.65 0.20 25);
     --info:            oklch(0.70 0.12 240);
 
+    /* Amber used as text: amber here, ink in the light theme. */
+    --brand-text:      var(--brand);
+
     /* Platform colors (for channel icons) */
     --telegram:        #29a9eb;
     --discord:         #5865f2;
@@ -88,4 +91,25 @@
 
     /* Focus ring */
     --focus-ring:      0 0 0 2px var(--surface-0), 0 0 0 4px var(--brand);
+}
+
+/* The light theme (SHE-217): warm paper, ink text, amber only as a fill with
+   dark text on it. theme.js sets data-theme on <html> before the first paint. */
+:root[data-theme="light"] {
+    --brand:           #f5a50b;
+    --brand-hover:     #e8950a;
+    --brand-subtle:    #fbe9c4;
+    --brand-text:      #1c1915;
+    --surface-0:       #fbfaf7;
+    --surface-1:       #f4f1ea;
+    --surface-2:       #eae5da;
+    --surface-3:       #ddd6c8;
+    --text-primary:    #1c1915;
+    --text-secondary:  #5d564b;
+    --text-tertiary:   #6b6256;
+    --border:          rgba(40, 30, 12, 0.14);
+    --border-hover:    rgba(40, 30, 12, 0.28);
+    --positive:        #166534;
+    --negative:        #c62828;
+    --info:            #1d4ed8;
 }

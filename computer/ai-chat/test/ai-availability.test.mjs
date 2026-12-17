@@ -42,9 +42,9 @@ beforeEach(() => {
 });
 
 test("before any fetch, availability falls back to process env", () => {
-  assert.deepEqual(aiAvailability(), { pi: false, stt: false, tts: false });
+  assert.deepEqual(aiAvailability(), { pi: false, stt: false, tts: false, phoneReplies: false });
   process.env.FIREWORKS_API_KEY = "fk";
-  assert.deepEqual(aiAvailability(), { pi: true, stt: false, tts: false });
+  assert.deepEqual(aiAvailability(), { pi: true, stt: false, tts: false, phoneReplies: false });
 });
 
 test("a managed box with only a relay token still gets the mic (env fallback)", () => {
@@ -66,14 +66,14 @@ test("a guest cockpit with only a voice-input token is offered no voice output",
   // promise a capability that 401s on first use.
   delete process.env.SHELLTEAM_AI_TOKEN;
   process.env.ELEVENLABS_API_KEY = "el";
-  assert.deepEqual(aiAvailability(), { pi: false, stt: true, tts: false });
+  assert.deepEqual(aiAvailability(), { pi: false, stt: true, tts: false, phoneReplies: false });
 });
 
 test("a successful refresh overrides stale process env with the live answer", async () => {
   process.env.FIREWORKS_API_KEY = "stale-spawn-time-key"; // env says yes…
   const fresh = await refreshAiAvailability({ fetchImpl: okFetch({ pi: false, stt: true, tts: true }) });
-  assert.deepEqual(fresh, { pi: false, stt: true, tts: true }); // …control plane wins
-  assert.deepEqual(aiAvailability(), { pi: false, stt: true, tts: true });
+  assert.deepEqual(fresh, { pi: false, stt: true, tts: true, phoneReplies: false }); // …control plane wins
+  assert.deepEqual(aiAvailability(), { pi: false, stt: true, tts: true, phoneReplies: false });
 });
 
 test("a failed refresh warns loudly and falls back to process env", async () => {
@@ -84,14 +84,14 @@ test("a failed refresh warns loudly and falls back to process env", async () => 
   assert.equal(calls.length, 1, "the fallback must be logged");
   assert.match(calls[0], /\[ai-availability\].*failed.*process env/);
   // The env fallback grants tts too: this box holds the key AND the master token.
-  assert.deepEqual(aiAvailability(), { pi: false, stt: true, tts: true });
+  assert.deepEqual(aiAvailability(), { pi: false, stt: true, tts: true, phoneReplies: false });
 });
 
 test("a failed refresh keeps the last good control-plane answer", async () => {
   await refreshAiAvailability({ fetchImpl: okFetch({ pi: true, stt: true, tts: true }) });
   const { calls } = await captureWarn(() => refreshAiAvailability({ fetchImpl: failFetch }));
   assert.match(calls[0], /last good answer/);
-  assert.deepEqual(aiAvailability(), { pi: true, stt: true, tts: true });
+  assert.deepEqual(aiAvailability(), { pi: true, stt: true, tts: true, phoneReplies: false });
 });
 
 test("a non-200 from the control plane is a failure, not a blank answer", async () => {

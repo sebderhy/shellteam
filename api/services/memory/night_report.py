@@ -174,6 +174,8 @@ def render(summary: dict) -> str:
     if not_read["automated"]:
         skipped.append(f"<li>{not_read['automated']} scheduled run(s): one message, not a cockpit "
                        "tab, the same opening as another run</li>")
+    if not_read.get("private"):
+        skipped.append(f"<li>{not_read['private']} private chat(s), never read</li>")
     if not_read["hidden"]:
         skipped.append(f"<li>{not_read['hidden']} run(s) under a hidden folder (the job's own, the exam's)</li>")
     skipped.append("<li>Sub-agents, compaction summaries and tool output, always</li>")

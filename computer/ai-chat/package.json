@@ -8,6 +8,9 @@
     "ws": "^8.21.0"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.mjs'"
+    "test": "node --import ./test/hermetic-env.mjs --test 'test/*.test.mjs'"
+  },
+  "engines": {
+    "node": ">=22.19"
   }
 }

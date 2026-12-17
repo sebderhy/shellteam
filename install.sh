@@ -32,6 +32,20 @@
 #                                #   (a login wall, NOT open access).
 #   ./install.sh --domain x.com  # same, but at your own domain (needs A + *.A
 #                                #   records pointing at this box) + Caddy TLS.
+#   ./install.sh --no-root       # A machine where you have NO sudo (a company
+#                                #   VDI, a shared server). Calls no root command:
+#                                #   uses the tools already there, lists whatever
+#                                #   is missing before changing anything, always
+#                                #   sets a strong OWNER_TOKEN. Listens on
+#                                #   localhost (reach it over an SSH tunnel)
+#                                #   unless --lan-host says otherwise. Remembered
+#                                #   in .env, so re-runs and updates stay no-root.
+#                                #   `--no-root --plan` only checks the machine.
+#   ./install.sh --lan-host a,b  # Reach it directly on a PRIVATE network by these
+#                                #   names (no wildcard DNS, no Caddy): plain HTTP,
+#                                #   token-gated. Never on a public address.
+#   ./install.sh --move-here     # A home folder shared between machines carries
+#                                #   one ShellTeam: move it to this machine.
 #   ./install.sh --plan [flags]  # DRY RUN: print every change that combination
 #                                #   of flags would make to this box (packages,
 #                                #   services, files, network fetches) and exit
@@ -71,6 +85,9 @@ KEEP_SUDO=0               # --keep-sudo: leave the --create-owner user with pass
 EXPLICIT_LOCAL=0          # --minimal / --no-start = a deliberate "just the core, no questions" choice
 PLAN_ONLY=0               # --plan: print every mutation this flag combination would make, then exit
 TAILSCALE_HINT=0          # print the Tailscale next-steps at the end
+NO_ROOT=0                 # --no-root: a machine where you have no sudo (company VDI); nothing here asks for root
+LAN_HOSTS=""              # --lan-host: names a private network reaches this box by (no wildcard DNS, no Caddy)
+MOVE_HERE=0               # --move-here: take over a ShellTeam whose shared home was installed from another machine
 
 add_module() {
     case ",$REQUESTED_MODULES," in
@@ -89,6 +106,11 @@ while [ $# -gt 0 ]; do
         --full)          add_module persona; add_module browser; add_module dreaming; WITH_BROWSER=1; WITH_COMMAND_LOG=1 ;;
         --command-log)   WITH_COMMAND_LOG=1 ;;
         --keep-sudo)     KEEP_SUDO=1 ;;
+        --no-root)       NO_ROOT=1; EXPLICIT_LOCAL=1 ;;
+        --lan-host)      shift; LAN_HOSTS="${1:-}"
+                         [ -n "$LAN_HOSTS" ] || { echo "--lan-host requires the name(s) this machine is reached by, e.g. --lan-host devbox,devbox.corp.example" >&2; exit 1; } ;;
+        --lan-host=*)    LAN_HOSTS="${1#*=}" ;;
+        --move-here)     MOVE_HERE=1 ;;
         --no-start)      START_SERVICES=0; EXPLICIT_LOCAL=1 ;;
         --plan)          PLAN_ONLY=1 ;;
         --remote)        PUBLIC_MODE=sslip ;;
@@ -103,6 +125,15 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# A box installed with --no-root stays that way on every re-run (the nightly
+# self-update runs this script with no flags).
+if [ -f "$REPO/.env" ] && grep -q '^INSTALL_NO_ROOT=1' "$REPO/.env"; then NO_ROOT=1; fi
+if [ "$NO_ROOT" = 1 ]; then
+    [ "$PUBLIC_MODE" = none ] || { echo "--remote/--domain set up Caddy and need root; they cannot be combined with --no-root. On a private network use --lan-host <name>; otherwise reach the box over an SSH tunnel (see INSTALL.md, 'A machine without root')." >&2; exit 1; }
+    [ -z "$CREATE_OWNER" ] || { echo "--create-owner needs root; it cannot be combined with --no-root." >&2; exit 1; }
+    WITH_COMMAND_LOG=0   # auditd is root's; the daily security check still runs
+fi
 
 # --public is the old name for --remote; accept it but nudge toward the new flag.
 [ "${PUBLIC_FLAG_DEPRECATED:-0}" = 1 ] && warn "--public is deprecated — use --remote (identical behavior): a remote HTTPS URL gated by your OWNER_TOKEN, not open access."
@@ -212,8 +243,8 @@ print_plan() {
     fi
     echo
     echo "PORTS (localhost binds; auto-picks the next free port if a default is taken):"
-    echo "  api :8000, cockpit :3456, file server :80 (or :8080+ when :80 is contested;"
-    echo "  setcap on OUR nginx binary only if the chosen port is <1024)"
+    echo "  api :8000, cockpit :3456. The file server has no port: it listens on a unix"
+    echo "  socket in your runtime dir (\$XDG_RUNTIME_DIR/shellteam/files.sock)."
     case ",$REQUESTED_MODULES," in *,browser,*)
         echo "  browser module: Steel container on 127.0.0.1:3877 (STEEL_PORT — off :3000"
         echo "    deliberately, so your own dev servers can use it)" ;;
@@ -227,7 +258,7 @@ print_plan() {
     echo "Run the same flags without --plan to install. Removal: ./uninstall.sh (--purge for state)."
 }
 
-if [ "$PLAN_ONLY" = 1 ]; then
+if [ "$PLAN_ONLY" = 1 ] && [ "$NO_ROOT" != 1 ]; then   # --no-root has its own plan, after its checks
     print_plan
     exit 0
 fi
@@ -386,7 +417,9 @@ if [ "$(id -u)" -eq 0 ]; then
 EOF
     exit 1
 fi
-command -v sudo >/dev/null 2>&1 || die "sudo is required."
+if [ "$NO_ROOT" != 1 ]; then
+    command -v sudo >/dev/null 2>&1 || die "sudo is required (on a machine where you have none: ./install.sh --no-root)."
+fi
 command -v systemctl >/dev/null 2>&1 || die "systemd is required (no systemctl found)."
 
 # Package installs must never prompt: on a pristine box, tzdata's "Geographic
@@ -396,6 +429,112 @@ command -v systemctl >/dev/null 2>&1 || die "systemd is required (no systemctl f
 # re-asserts both via `sudo env` because plain sudo's env policy may drop them.
 export DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
 apt_get() { sudo env DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC apt-get "$@"; }
+
+# nginx is found, never assumed: Debian keeps it in /usr/sbin (off a normal
+# user's PATH), and a machine without root may only have one unpacked under the
+# home dir. NGINX_BIN / NGINX_MIME (environment, then .env) name it outright.
+saved_env() { [ -f "$REPO/.env" ] && grep "^$1=" "$REPO/.env" | head -1 | cut -d= -f2- || true; }
+find_nginx() {
+    local cand
+    for cand in "${NGINX_BIN:-}" "$(saved_env NGINX_BIN)" "$(command -v nginx || true)" \
+                /usr/sbin/nginx /usr/local/sbin/nginx /sbin/nginx "$HOME/.local/sbin/nginx" "$HOME/.local/bin/nginx"; do
+        [ -n "$cand" ] && [ -x "$cand" ] && { printf '%s' "$cand"; return 0; }
+    done
+    return 1
+}
+find_mime() {  # find_mime <nginx binary>
+    local cand prefix
+    prefix="$(dirname "$(dirname "$(readlink -f "$1")")")"
+    # The file that came with this binary first; the system's one last.
+    local parent; parent="$(dirname "$prefix")"
+    for cand in "${NGINX_MIME:-}" "$(saved_env NGINX_MIME)" "$prefix/etc/nginx/mime.types" \
+                "${parent%/}/etc/nginx/mime.types" "$prefix/conf/mime.types" /etc/nginx/mime.types; do
+        [ -n "$cand" ] && [ -f "$cand" ] && { printf '%s' "$cand"; return 0; }
+    done
+    return 1
+}
+
+# Is this home folder mounted from a file server (NFS and the like)? Then
+# other machines see the same units and the same state (SHE-227/SHE-228).
+home_is_shared() {
+    case "${SHELLTEAM_SHARED_HOME:-}" in 1) return 0 ;; 0) return 1 ;; esac
+    case "$(stat -f -c %T "$HOME" 2>/dev/null)" in
+        nfs*|cifs|smb*|lustre|gpfs|afs|ceph|9p|fuse.sshfs|beegfs|panfs) return 0 ;;
+    esac
+    return 1
+}
+
+# Other people who can log in to this machine (a shared server, a VDI pool).
+other_login_accounts() {
+    getent passwd 2>/dev/null | awk -F: -v me="$(id -un)" \
+        '$3 >= 1000 && $3 < 65000 && $1 != me && $7 !~ /(nologin|false)$/ { n++ } END { print n + 0 }'
+}
+
+# ── --no-root: say everything that is missing BEFORE touching anything ────────
+# A machine without root cannot have its gaps filled by apt, so the installer
+# checks every requirement up front and lists them together, instead of dying
+# on the first one halfway through.
+preflight_no_root() {
+    local problems=() c nginx_bin
+    for c in curl git python3 make ss; do
+        command -v "$c" >/dev/null 2>&1 || problems+=("'$c' is not installed.")
+    done
+    command -v g++ >/dev/null 2>&1 || command -v c++ >/dev/null 2>&1 \
+        || problems+=("No C++ compiler (g++): the cockpit's terminal is compiled at install time.")
+    if node_too_old; then
+        problems+=("Node.js 22.19 or newer is needed; found: $(command -v node >/dev/null 2>&1 && node -v || echo none). Without root: download the Linux binaries from https://nodejs.org/en/download, unpack them under ~/.local/opt/ and put their bin/ first in PATH for this run (the installer records the path).")
+    fi
+    if nginx_bin="$(find_nginx)"; then
+        find_mime "$nginx_bin" >/dev/null || problems+=("nginx was found at $nginx_bin but not its mime.types file. Set NGINX_MIME=/path/to/mime.types.")
+    else
+        problems+=("nginx is not installed. Without root: unpack a build under your home and set NGINX_BIN=/path/to/nginx (and NGINX_MIME=/path/to/mime.types).")
+    fi
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    systemctl --user show-environment >/dev/null 2>&1 \
+        || problems+=("No systemd user session for $(id -un) (systemctl --user does not answer). Log in to this machine directly (ssh, not su) and re-run.")
+    case ",$REQUESTED_MODULES,$(saved_env MODULES)," in *,browser,*)
+        command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 \
+            || problems+=("The browser module needs a Docker you can use without root (rootless Docker, or membership of the docker group): 'docker info' does not answer.") ;;
+    esac
+    if [ "${#problems[@]}" -gt 0 ]; then
+        warn "This machine is not ready for ShellTeam yet. Nothing was changed. Missing:"
+        for c in "${problems[@]}"; do printf '     - %s\n' "$c" >&2; done
+        die "Fix the ${#problems[@]} point(s) above (your IT team can install the system ones), then re-run ./install.sh --no-root."
+    fi
+    log "No-root install: every requirement is present; nothing below asks for root."
+}
+if [ "$NO_ROOT" = 1 ]; then
+    preflight_no_root
+    if [ "$PLAN_ONLY" = 1 ]; then
+        cat <<EOF
+ShellTeam no-root install plan — nothing has been changed. (Full manifest: docs/FOOTPRINT.md)
+
+This machine has everything the install needs. It will, as $(id -un) only:
+  + install Python and Node dependencies inside $REPO
+  + install missing agent CLIs under ~/.local (npm --prefix ~/.local)
+  + write $REPO/.env with a strong OWNER_TOKEN (a machine without root is treated as shared)
+  + write ~/.config/systemd/user/shellteam-*.{service,timer} and start them
+  + keep runtime state under ~/.local/state/shellteam/
+It will NOT: call sudo, install system packages, touch the system's nginx,
+write under /etc, or set up Caddy.
+Reach it over an SSH tunnel (the default: everything listens on localhost),
+or add --lan-host <name> on a private network.
+EOF
+        exit 0
+    fi
+fi
+
+# One home, one ShellTeam machine (SHE-227): the cockpit's state lives in the
+# home folder. If the units there are pinned to another machine, this is a
+# second machine on a shared home; stop here unless the owner is moving it.
+PINNED_TO=""
+[ -f "$HOME/.config/systemd/user/shellteam-ai-chat.service" ] \
+    && PINNED_TO="$(sed -n 's/^ConditionHost=//p' "$HOME/.config/systemd/user/shellteam-ai-chat.service" | head -1)"
+if [ -n "$PINNED_TO" ] && [ "$PINNED_TO" != "$(hostname)" ] && [ "$MOVE_HERE" != 1 ] && [ "$PLAN_ONLY" != 1 ]; then
+    die "The ShellTeam in this home folder belongs to machine '$PINNED_TO', and this is '$(hostname)'. The home is shared; ShellTeam runs on one machine per home.
+   To move it to this machine: stop it on '$PINNED_TO' (systemctl --user stop 'shellteam-*'), then run ./install.sh --move-here here.
+   To run a second one: give it its own home folder (HOME=/local/path ./install.sh ...)."
+fi
 
 # ── 0. First-run questions (interactive human installs only) ──────────────────
 # A first run at a terminal (TTY, no --minimal/--no-start, no .env yet) gets
@@ -498,9 +637,18 @@ ensure_user_bus() {
     # Always enable lingering: it keeps user services running after logout / starts
     # them at boot, AND on a session-less install (`su - owner`) it's what brings
     # user@UID.service — and thus the bus — up in the first place.
-    sudo loginctl enable-linger "$(id -un)" >/dev/null 2>&1 \
-        || warn "Could not enable linger — services will stop when you log out."
-    harden_user_manager
+    if [ "$NO_ROOT" = 1 ]; then
+        # No root: many systems let a user turn linger on for their own account.
+        # The root-owned user-manager drop-in is skipped.
+        if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+            loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
+            [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || NO_LINGER=1
+        fi
+    else
+        sudo loginctl enable-linger "$(id -un)" >/dev/null 2>&1 \
+            || warn "Could not enable linger — services will stop when you log out."
+        harden_user_manager
+    fi
     systemctl --user show-environment >/dev/null 2>&1 && return 0
     log "Waiting for your user systemd instance to come up…"
     for _ in $(seq 1 40); do
@@ -515,15 +663,17 @@ ensure_user_bus() {
 }
 
 # ── 1. System packages ────────────────────────────────────────────────────────
-# We run nginx as our own systemd --user instance (custom config, FILE_PORT).
+# We run nginx as our own systemd --user instance (custom config, a unix socket).
 # On a box with no nginx yet, apt's post-install hook would auto-start the
 # system nginx.service and grab :80 — mask it BEFORE apt so the only nginx
 # running is ours. But an nginx the operator already runs (or has enabled) is
 # THEIR web server — the additive guarantee says never touch it; our file
 # server simply auto-picks a free port next to it.
-if systemctl is-active --quiet nginx.service 2>/dev/null \
+if [ "$NO_ROOT" = 1 ]; then
+    :   # the system's nginx service, if any, is not ours to mask
+elif systemctl is-active --quiet nginx.service 2>/dev/null \
    || systemctl is-enabled --quiet nginx.service 2>/dev/null; then
-    log "Existing system nginx detected — leaving it untouched (ShellTeam runs its own --user nginx on FILE_PORT)."
+    log "Existing system nginx detected — leaving it untouched (ShellTeam runs its own --user nginx on a unix socket)."
 else
     log "Masking system nginx.service (we run nginx as a --user instance)…"
     sudo systemctl mask nginx.service >/dev/null 2>&1 || true
@@ -558,7 +708,11 @@ ensure_system_packages() {
     apt_get update -qq
     apt_get install -y -qq "${missing[@]}"
 }
-ensure_system_packages
+if [ "$NO_ROOT" = 1 ]; then
+    log "No-root install: using the tools already on this machine (checked above), no apt."
+else
+    ensure_system_packages
+fi
 
 fetch_pinned_installer() {  # <url> <pinned-sha256> — prints the downloaded path
     local url="$1" pinned="$2" f actual
@@ -582,7 +736,7 @@ fetch_pinned_installer() {  # <url> <pinned-sha256> — prints the downloaded pa
 }
 
 # ── 2. Node.js (22.19+) ───────────────────────────────────────────────────────
-if node_too_old; then
+if [ "$NO_ROOT" != 1 ] && node_too_old; then
     log "Installing Node.js 22.x…"
     NODESOURCE_SCRIPT="$(fetch_pinned_installer "$NODESOURCE_SETUP_URL" "$NODESOURCE_SETUP_SHA256")"
     sudo -E bash "$NODESOURCE_SCRIPT"
@@ -693,9 +847,14 @@ install_cli() {
         # upgrade it (that would be mutating the user's tooling), so say how
         # — an unexplained model error is a much worse first run.
         log "  $bin already installed at $(command -v "$bin") — version $(cli_version "$bin"), leaving it untouched"
-        log "    (if a model is rejected as unknown, this CLI is likely too old: sudo npm install -g $pkg@latest)"
+        local upgrade="sudo npm install -g $pkg@latest"
+        [ "$NO_ROOT" = 1 ] && upgrade="npm install -g --prefix ~/.local $pkg@latest"
+        log "    (if a model is rejected as unknown, this CLI is likely too old: $upgrade)"
     else
-        if sudo npm install -g "$pkg" 2>&1 | tee "/tmp/shellteam-npm-$bin.log" >/dev/null; then
+        # Without root the CLI goes under ~/.local (its bin is on the cockpit's PATH).
+        local npm_global=(sudo npm install -g)
+        [ "$NO_ROOT" = 1 ] && npm_global=(npm install -g --prefix "$HOME/.local")
+        if "${npm_global[@]}" "$pkg" 2>&1 | tee "/tmp/shellteam-npm-$bin.log" >/dev/null; then
             log "  installed $pkg"
         else
             warn "  failed to install $pkg — last lines:"
@@ -737,6 +896,10 @@ install_agy() {
 install_gh() {
     if command -v gh >/dev/null 2>&1; then
         log "  gh already installed ($(command -v gh))"
+        return
+    fi
+    if [ "$NO_ROOT" = 1 ]; then
+        warn "  gh (GitHub CLI) is not installed and installing it needs root: the GitHub connect card stays off until it is on PATH (https://github.com/cli/cli#installation has a no-root tarball)."
         return
     fi
     log "Installing GitHub CLI (gh)…"
@@ -880,12 +1043,6 @@ if [ "$PUBLIC_MODE" != none ]; then
     fi
     set_env APP_DOMAIN "$PUBLIC_DOMAIN"
     set_env VPS_IP "$IP"
-    # Caddy owns :80/:443 on a public bind — keep the file server off :80.
-    CUR_FILE_PORT="$(env_val FILE_PORT)"
-    if [ "${CUR_FILE_PORT:-80}" -lt 1024 ]; then
-        set_env FILE_PORT 8080
-        log "Moved file server to FILE_PORT=8080 so Caddy can bind :80/:443."
-    fi
     # OWNER_TOKEN is the whole auth boundary on a public bind, so it MUST be
     # strong. Keep an existing token only if it clears a length floor (the
     # 64-hex token gen_token produces always does, so re-running --public is
@@ -905,9 +1062,46 @@ if [ "$PUBLIC_MODE" != none ]; then
     fi
 fi
 
+# ── 7b'. No root / private network ────────────────────────────────────────────
+# A machine without root is a work machine: assume other people can log in to
+# it. An empty OWNER_TOKEN means "this machine is mine alone" (localhost-trust),
+# so a no-root install always has a strong one.
+ensure_strong_token() {
+    local cur; cur="$(env_val OWNER_TOKEN)"
+    if [ "${#cur}" -ge 32 ]; then return 0; fi
+    PUBLIC_TOKEN="$(gen_token)"
+    set_env OWNER_TOKEN "$PUBLIC_TOKEN"
+    log "Generated a strong OWNER_TOKEN ($1)."
+}
+if [ "$NO_ROOT" = 1 ]; then
+    set_env INSTALL_NO_ROOT 1
+    ensure_strong_token "a machine without root is treated as shared"
+fi
+# --lan-host: the box is reached directly over a private network, by name, with
+# no wildcard DNS and no Caddy. The control plane and the cockpit listen on the
+# network interface; both check the sign-in themselves. This is plain HTTP:
+# right for a company VPN, never for the open internet.
+if [ -n "$LAN_HOSTS" ]; then
+    LAN_HOSTS="$(printf '%s' "$LAN_HOSTS" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    printf '%s' "$LAN_HOSTS" | grep -Eq '^[a-z0-9.-]+(,[a-z0-9.-]+)*$' \
+        || die "--lan-host takes host names separated by commas (got '$LAN_HOSTS')."
+    set_env SIBLING_PORT_HOSTS "$LAN_HOSTS"
+    set_env API_HOST 0.0.0.0
+    set_env AI_CHAT_HOST 0.0.0.0
+    ensure_strong_token "the box is reached from other machines"
+    warn "--lan-host: ShellTeam will answer on this machine's network interfaces over plain HTTP, as: $LAN_HOSTS"
+    warn "  Right for a private network (a company VPN). Do NOT use it on a machine with a public address: use --remote or --domain there."
+fi
+# A plain local install keeps no token (your own machine, localhost only). Say
+# so when the machine is visibly shared.
+if [ -z "$(env_val OWNER_TOKEN)" ] && [ "$(other_login_accounts)" -gt 0 ]; then
+    warn "Other accounts can log in to this machine, and this install has no OWNER_TOKEN: any of them can use your ShellTeam."
+    warn "  Re-run with --no-root (generates a token, asks for no root), or set a strong OWNER_TOKEN in $ENV_FILE."
+fi
+
 # ── 7c. Fit alongside whatever else the box already runs ──────────────────────
 # ShellTeam is an additive layer, not a landgrab. If a default loopback port is
-# already taken (a production app on :8000, a site on :80, …), move OUR service
+# already taken (a production app on :8000, …), move OUR service
 # to the next free port and record it in .env — never fight for a port or make
 # the operator hand-edit config to install. A port that's free, or already served
 # by our own unit (an idempotent re-run), is left untouched. The re-run check
@@ -921,42 +1115,28 @@ autopick_port() {  # autopick_port ENV_KEY DEFAULT OUR_UNIT
     if ! port_in_use "$cur" || systemctl --user is-active --quiet "$unit" 2>/dev/null; then
         return
     fi
-    # Relocating off a PRIVILEGED default (e.g. FILE_PORT :80)? Jump straight to
-    # unprivileged space (>=1024) instead of probing :81, :82, … — a neighbouring
-    # privileged port is just as likely contested AND would still need a setcap
-    # grant (defeating the point of moving). Mirrors the API's 8000→8003 landing.
-    if [ "$cur" -lt 1024 ]; then next=8080; else next=$((cur + 1)); fi
+    next=$((cur + 1))
     while port_in_use "$next"; do next=$((next + 1)); done
     set_env "$key" "$next"
     warn "Port :$cur is already in use — moving $key to :$next (override in $ENV_FILE)."
 }
 autopick_port API_PORT     8000 shellteam-api
 autopick_port AI_CHAT_PORT 3456 shellteam-ai-chat
-autopick_port FILE_PORT    80   shellteam-nginx
 
-# ── 8. nginx: allow bind to the file-server port ──────────────────────────────
-# Read FILE_PORT from .env (default 80). A privileged port (<1024) needs the
-# cap_net_bind_service capability for a --user unit to bind it; an unprivileged
-# port (>=1024) does not, so we skip setcap and avoid a needless sudo.
+# ── 8. nginx: the file server ─────────────────────────────────────────────────
+# It listens on a unix socket in the owner's runtime dir, not on a port: it has
+# no auth of its own, and a loopback port is open to every account on the
+# machine (SHE-226). So there is no port to pick and no capability to grant.
 # On Debian, nginx lands in /usr/sbin which is NOT in a normal user's PATH
 # (Ubuntu puts sbin on PATH) — a bare `command -v nginx` comes back empty and,
 # under `set -e`, killed the install here with no message at all.
-NGINX="$(command -v nginx || true)"
-if [ -z "$NGINX" ]; then
-    for cand in /usr/sbin/nginx /usr/local/sbin/nginx /sbin/nginx; do
-        [ -x "$cand" ] && NGINX="$cand" && break
-    done
-fi
-[ -n "$NGINX" ] || die "nginx binary not found after apt install (looked in PATH and /usr/sbin) — check the apt step above."
-FILE_PORT="$(env_val FILE_PORT)"; FILE_PORT="${FILE_PORT:-80}"
-if [ "$FILE_PORT" -lt 1024 ]; then
-    log "Granting nginx cap_net_bind_service (bind privileged port :$FILE_PORT as your user)…"
-    sudo setcap cap_net_bind_service=+ep "$(readlink -f "$NGINX")" || \
-        warn "setcap failed — the file server may not bind :$FILE_PORT as a --user service."
-else
-    log "FILE_PORT=$FILE_PORT is unprivileged (>=1024) — no setcap needed."
-fi
-MIME="/etc/nginx/mime.types"
+NGINX="$(find_nginx)" || die "nginx binary not found (looked in PATH, /usr/sbin and ~/.local) — check the apt step above, or set NGINX_BIN=/path/to/nginx."
+MIME="$(find_mime "$NGINX")" || die "nginx's mime.types not found next to $NGINX or in /etc/nginx — set NGINX_MIME=/path/to/mime.types."
+# A hand-placed nginx is remembered, so re-runs (the nightly update) find it.
+[ -z "${NGINX_BIN:-}" ]  || set_env NGINX_BIN "$NGINX"
+[ -z "${NGINX_MIME:-}" ] || set_env NGINX_MIME "$MIME"
+[ -n "${XDG_RUNTIME_DIR:-}" ] || export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+FILES_SOCKET="$XDG_RUNTIME_DIR/shellteam/files.sock"
 
 # ── 9. State dirs ─────────────────────────────────────────────────────────────
 STATE="$HOME/.local/state/shellteam"
@@ -983,10 +1163,9 @@ render() { # render <src> <dst>
         -e "s|@HOME@|$HOME|g" \
         -e "s|@STATE@|$STATE|g" \
         -e "s|@MIME@|$MIME|g" \
-        -e "s|@FILE_PORT@|$FILE_PORT|g" \
+        -e "s|@FILES_SOCKET@|$FILES_SOCKET|g" \
         -e "s|@OWNER_USERNAME@|$OWNER_USERNAME_V|g" \
         -e "s|@OWNER_ID@|$OWNER_ID_V|g" \
-        -e "s|@AI_CHAT_PORT@|$AI_CHAT_PORT_V|g" \
         -e "s|@AGENT_PATH@|$AGENT_PATH|g" \
         "$1" > "$2"
 }
@@ -999,6 +1178,8 @@ render "$REPO/deploy/nginx/shellteam.conf" "$STATE/nginx.conf"
 # /opt/file-editor; refreshed on every install so editor updates ship.
 log "Staging file editor…"
 install -D -m 0644 "$REPO/computer/file-editor.html" "$STATE/file-editor/index.html"
+# The theme script every ShellTeam screen loads first (SHE-217).
+install -m 0644 "$REPO/frontend/static/theme.js" "$STATE/file-editor/theme.js"
 # Brand fonts the editor links as `fonts/fonts.css` — self-hosted, so the page
 # loads nothing from a third party (and works with no outbound network).
 install -d -m 0755 "$STATE/file-editor/fonts"
@@ -1026,6 +1207,11 @@ for u in "${UNITS[@]}"; do
 done
 # Repoint the nginx unit at the rendered config.
 sed -i "s|$REPO/deploy/nginx/shellteam.conf|$STATE/nginx.conf|g" "$UNIT_DIR/shellteam-nginx.service"
+
+# What this run applies. Recorded at the very end; "Restart ShellTeam" in
+# Settings compares it to the checkout and re-runs this installer when a pull
+# changed the deployment (api/services/processes.py computes the same value).
+deploy_fingerprint() { ( cd "$REPO" && LC_ALL=C; export LC_ALL; cat install.sh deploy/nginx/shellteam.conf deploy/systemd/* | sha256sum | cut -d' ' -f1 ); }
 
 # Self-update timer: always installed (unlike the module-gated dreaming timer)
 # because AUTO_UPDATE is core config, not a module — the service reads
@@ -1058,6 +1244,26 @@ esac
 
 # Linger is already enabled by ensure_user_bus above (so user services keep
 # running after logout / start at boot), and the bus is confirmed reachable.
+
+# A home folder mounted on several machines carries these unit files to all of
+# them, and each machine's systemd would start them: a second copy fighting
+# over the same state, with this machine's paths. Pin every unit to this
+# machine. Only on a shared home: a renamed VPS must not silently stop starting.
+if home_is_shared; then
+    log "This home folder is shared between machines: pinning ShellTeam's units to this one ($(hostname))."
+    for f in "$UNIT_DIR"/shellteam-*.service "$UNIT_DIR"/shellteam-*.timer; do
+        [ -f "$f" ] || continue
+        grep -q '^ConditionHost=' "$f" || sed -i "0,/^\[Unit\]$/s//[Unit]\nConditionHost=$(hostname)/" "$f"
+    done
+fi
+# A unit whose program is missing fails at systemd's exec stage, before any of
+# our code can say why (a timer was once left pointing at a Python that did
+# not exist on that machine). Check every rendered unit now.
+for f in "$UNIT_DIR"/shellteam-*.service; do
+    [ -f "$f" ] || continue
+    exe="$(sed -n 's/^ExecStart=//p' "$f" | head -1 | awk '{print $1}')"
+    [ -x "$exe" ] || die "$(basename "$f") would start '$exe', which is not an executable on this machine. Fix PATH (or NGINX_BIN) and re-run."
+done
 systemctl --user daemon-reload
 for u in "${UNITS[@]}"; do
     systemctl --user enable "$u" >/dev/null 2>&1 || true
@@ -1095,7 +1301,7 @@ API_PORT="$(sed -n 's/^API_PORT=//p' "$ENV_FILE" | tail -1 | tr -d '[:space:]')"
 # Catch it before starting instead of shipping a dead stack.
 preflight_ports() {
     local label port unit clash=0
-    for spec in "api:$API_PORT:shellteam-api" "cockpit:$AI_CHAT_PORT_V:shellteam-ai-chat" "files:$FILE_PORT:shellteam-nginx"; do
+    for spec in "api:$API_PORT:shellteam-api" "cockpit:$AI_CHAT_PORT_V:shellteam-ai-chat"; do
         label="${spec%%:*}"; port="$(echo "$spec" | cut -d: -f2)"; unit="${spec##*:}"
         if ss -ltn "( sport = :$port )" 2>/dev/null | grep -q LISTEN; then
             # Bound by our own unit (re-run) is fine — restart handles it.
@@ -1107,7 +1313,7 @@ preflight_ports() {
             clash=1
         fi
     done
-    [ "$clash" -eq 0 ] || die "Free the port(s) above or change API_PORT/AI_CHAT_PORT/FILE_PORT in $ENV_FILE, then re-run."
+    [ "$clash" -eq 0 ] || die "Free the port(s) above or change API_PORT/AI_CHAT_PORT in $ENV_FILE, then re-run."
 }
 
 # The real "did it work": services are Type=simple, so systemctl restart
@@ -1123,22 +1329,22 @@ verify_stack() {
         journalctl --user -u shellteam-api -n 15 --no-pager >&2 || true
         ok=0
     fi
-    # Any HTTP response (even 401 from the auth gate) proves the service is up —
-    # only a connection failure means it's dead. So no -f here.
-    if ! curl -sS --retry 10 --retry-delay 1 --retry-connrefused --max-time 3 \
-            -o /dev/null "http://127.0.0.1:${AI_CHAT_PORT_V}/" 2>/dev/null; then
+    # /healthz is the cockpit's one unauthenticated answer (it says "ok").
+    if ! curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --max-time 3 \
+            -o /dev/null "http://127.0.0.1:${AI_CHAT_PORT_V}/healthz" 2>/dev/null; then
         warn "Cockpit (ai-chat) did not answer on :${AI_CHAT_PORT_V}. Last log lines:"
         journalctl --user -u shellteam-ai-chat -n 15 --no-pager >&2 || true
         ok=0
     fi
-    if ! curl -sS --retry 5 --retry-delay 1 --retry-connrefused --max-time 3 \
-            -o /dev/null "http://127.0.0.1:${FILE_PORT}/" 2>/dev/null; then
-        warn "File server (nginx) did not answer on :${FILE_PORT}. Last log lines:"
+    # Any HTTP response proves nginx is up; only a failed connection is dead.
+    if ! curl -sS --retry 5 --retry-delay 1 --retry-all-errors --max-time 3 \
+            --unix-socket "$FILES_SOCKET" -o /dev/null "http://file-server/" 2>/dev/null; then
+        warn "File server (nginx) did not answer on $FILES_SOCKET. Last log lines:"
         journalctl --user -u shellteam-nginx -n 15 --no-pager >&2 || true
         ok=0
     fi
     [ "$ok" -eq 1 ] || die "One or more services failed to come up — see the log excerpts above. Fix and re-run."
-    log "All services verified (api :${API_PORT}, cockpit :${AI_CHAT_PORT_V}, files :${FILE_PORT})."
+    log "All services verified (api :${API_PORT}, cockpit :${AI_CHAT_PORT_V}, file server on its socket)."
 }
 
 if [ "$START_SERVICES" -eq 1 ]; then
@@ -1184,8 +1390,12 @@ STEEL_NETWORK="shellteam-browser-net"
 # just for existing — only the browser module needs it, and it asks for it here,
 # where enabling the module IS the consent. For this run `sudo docker` covers the
 # gap (the group lands on the next login).
+# Rootless Docker (the daemon runs as you; common where you have no root) needs
+# neither the group nor sudo, and is not root-equivalent.
+docker_is_rootless() { docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; }
+docker_needs_sudo() { ! docker_is_rootless && ! id -nG | grep -qw docker && [ "$NO_ROOT" != 1 ]; }
 dk() {
-    if id -nG | grep -qw docker; then docker "$@"; else sudo docker "$@"; fi
+    if docker_needs_sudo; then sudo docker "$@"; else docker "$@"; fi
 }
 # Before SHE-207 the browser's profile lived inside the container, so every
 # update signed the owner out of every site. Once, when the volume is first
@@ -1204,10 +1414,12 @@ keep_browser_profile() {
     else
         warn "Could not copy the old browser profile: sites will ask you to sign in again, once."
     fi
-    sudo rm -rf "$tmp" 2>/dev/null || rm -rf "$tmp"
+    { docker_needs_sudo && sudo rm -rf "$tmp" 2>/dev/null; } || rm -rf "$tmp"
 }
 ensure_docker_group() {
     id -nG | grep -qw docker && return
+    docker_is_rootless && return
+    [ "$NO_ROOT" = 1 ] && return
     warn "Adding $(id -un) to the docker group for the browser module — note that Docker-socket access is root-equivalent (see SECURITY.md)."
     sudo usermod -aG docker "$(id -un)" \
         || warn "could not add $(id -un) to the docker group — 'docker' commands need: sudo usermod -aG docker $(id -un)"
@@ -1258,6 +1470,15 @@ ensure_browser_network() {
 # root never runs a script from this user-writable checkout.
 BROWSER_FW_UNIT="/etc/systemd/system/shellteam-browser-firewall.service"
 ensure_browser_firewall() {
+    if docker_is_rootless || [ "$NO_ROOT" = 1 ]; then
+        # The firewall is an iptables chain installed by a root unit.
+        if docker_is_rootless; then
+            warn "No browser firewall without root. With rootless Docker, pages the agent opens cannot reach this machine's own local ports, but they can reach your network like any program you run."
+        else
+            warn "No browser firewall without root: pages the agent opens can reach services on this machine and your network."
+        fi
+        return 0
+    fi
     local subnet
     subnet="$(dk network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$STEEL_NETWORK" 2>/dev/null)"
     if ! [[ "$subnet" =~ ^[0-9.]+/[0-9]+$ ]] || ! command -v iptables >/dev/null 2>&1; then
@@ -1330,10 +1551,14 @@ provision_browser() {
     fi
     ensure_browser_firewall
     log "Starting Steel browser container (loopback 127.0.0.1:$STEEL_PORT, network $STEEL_NETWORK)…"
-    local docker_cmd="docker"
-    id -nG | grep -qw docker || docker_cmd="sudo docker"
+    local docker_cmd="docker" steel_extra=()
+    docker_needs_sudo && docker_cmd="sudo docker"
+    docker_is_rootless && steel_extra+=(--no-internal-nginx)
+    if [ "$(other_login_accounts)" -gt 0 ]; then
+        warn "Other accounts can log in to this machine. The browser listens on a local port with no sign-in: any of them can drive the agents' browser, sites you signed in to included (SECURITY.md). Remove 'browser' from MODULES in $ENV_FILE unless you accept that."
+    fi
     if ! DOCKER="$docker_cmd" "$STEEL_RUN" --name "$STEEL_CONTAINER" --network "$STEEL_NETWORK" \
-        --publish "127.0.0.1:$STEEL_PORT" --profile-volume "$STEEL_PROFILE_VOLUME" >/dev/null; then
+        --publish "127.0.0.1:$STEEL_PORT" --profile-volume "$STEEL_PROFILE_VOLUME" "${steel_extra[@]}" >/dev/null; then
         warn "Failed to start $STEEL_CONTAINER — browser tab skipped. Check 'docker logs $STEEL_CONTAINER'."
         return
     fi
@@ -1529,12 +1754,13 @@ if [ "$PUBLIC_MODE" != none ] && [ "$START_SERVICES" -eq 1 ]; then
     verify_public_url "$PUBLIC_DOMAIN"
 fi
 
+deploy_fingerprint > "$STATE/deploy-applied"
+
 cat <<EOF
 
 $(log "ShellTeam installed.")
   Dashboard (local):    http://127.0.0.1:${API_PORT}   (tabbed shell; the Agents tab is the ai-chat cockpit on :${AI_CHAT_PORT_V})
   Web terminal:         http://127.0.0.1:${API_PORT}/terminal
-  File server (nginx):  http://127.0.0.1:${FILE_PORT}   (serves \$HOME; change via FILE_PORT in .env)
   Edit settings:        $ENV_FILE   (add your LLM keys, then: systemctl --user restart shellteam-api shellteam-ai-chat)
   Logs:                 journalctl --user -u shellteam-ai-chat -f
 EOF
@@ -1549,13 +1775,23 @@ fi
 
 # The most common first run is "SSH'd into a fresh VPS, picked localhost":
 # a 127.0.0.1 URL is unreachable from the laptop, so say how to bridge it.
-if [ "$PUBLIC_MODE" = none ] && [ "$TAILSCALE_HINT" -eq 0 ]; then
+if [ -n "$LAN_HOSTS" ]; then
+cat <<EOF
+  On your network:      http://${LAN_HOSTS%%,*}:${API_PORT}   (plain HTTP: a private network only)
+  Sign in with the OWNER_TOKEN in $ENV_FILE${PUBLIC_TOKEN:+ (newly generated)}.
+EOF
+elif [ "$PUBLIC_MODE" = none ] && [ "$TAILSCALE_HINT" -eq 0 ]; then
+# Both ports: on localhost the Agents tab is the cockpit on its own port.
 cat <<EOF
   Remote box?           These URLs work only on this machine. From your laptop:
-                          ssh -N -L ${API_PORT}:127.0.0.1:${API_PORT} $(id -un)@<this-box>
-                        then open http://127.0.0.1:${API_PORT} — or re-run
-                        ./install.sh --remote for a real HTTPS URL.
+                          ssh -N -L ${API_PORT}:127.0.0.1:${API_PORT} -L ${AI_CHAT_PORT_V}:127.0.0.1:${AI_CHAT_PORT_V} $(id -un)@<this-box>
+                        then open http://127.0.0.1:${API_PORT}$([ "$NO_ROOT" = 1 ] || echo " — or re-run
+                        ./install.sh --remote for a real HTTPS URL.")
 EOF
+[ "$NO_ROOT" != 1 ] || echo "  Sign in with the OWNER_TOKEN in $ENV_FILE${PUBLIC_TOKEN:+ (newly generated)}."
+fi
+if [ "${NO_LINGER:-0}" = 1 ]; then
+    warn "Your services will stop when you log out of this machine: 'linger' is off for $(id -un) and turning it on needs an administrator (loginctl enable-linger $(id -un))."
 fi
 
 if [ "$PUBLIC_MODE" != none ] && [ "$START_SERVICES" -eq 1 ] && [ "$PUBLIC_URL_VERIFIED" -eq 1 ]; then
@@ -1626,6 +1862,7 @@ warn_passwordless_sudo() {
     if [ -n "${SHELLTEAM_OWNER_BOOTSTRAP:-}" ] && [ "${KEEP_SUDO:-0}" != 1 ]; then
         return 0
     fi
+    [ "$NO_ROOT" = 1 ] && return 0   # nothing here goes near sudo
     local listing
     listing="$(sudo -n -l 2>/dev/null || true)"
     if printf '%s\n' "$listing" | grep -qE 'NOPASSWD:[[:space:]]*ALL([^A-Za-z]|$)'; then

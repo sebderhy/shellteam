@@ -90,3 +90,17 @@ def verify_mcp_relay_token(token: str) -> bool:
     return hmac.compare_digest(token.encode(), mcp_relay_token().encode())
 
 
+
+
+# --- The control plane proving itself to the cockpit (SHE-226) -------------------
+# The cockpit checks a credential on its own socket: loopback is per machine,
+# not per user, so on a shared machine any account could reach it. Everything
+# the control plane sends there carries this header, and the proxy strips it
+# from whatever a client sent.
+INTERNAL_HEADER = "X-Shellteam-Internal"
+
+
+def cockpit_headers() -> dict[str, str]:
+    """The header that lets a control-plane request through the cockpit's gate."""
+    secret = os.environ.get("SHELLTEAM_AI_TOKEN", "")  # read per call: tests override it
+    return {INTERNAL_HEADER: secret} if secret else {}

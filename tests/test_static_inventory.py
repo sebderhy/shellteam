@@ -39,6 +39,7 @@ APPROVED = {
     "icons/slack.svg",
     "manifest.webmanifest",  # installs the dashboard as a full-screen phone app (SHE-133)
     "tokens.css",
+    "theme.js",          # the theme every screen loads first (SHE-217)
     # Brand faces, self-hosted so no page load reaches a third party. SIL Open
     # Font License 1.1 (redistribution permitted); regenerate with
     # scripts/fetch-brand-fonts.py.

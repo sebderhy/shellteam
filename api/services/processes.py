@@ -13,6 +13,7 @@ so the routers can be backend-agnostic via ``api.services.runtime``.
 
 import asyncio
 import fcntl
+import hashlib
 import logging
 import os
 import pty
@@ -144,25 +145,60 @@ async def recreate_container(user_id: str = "", username: str = "", email: str =
 RESTART_UNITS = ("shellteam-ai-chat", "shellteam-api")
 
 
+# What install.sh last applied (rendered units, nginx config): it writes this
+# fingerprint when it finishes rendering. See ``restart_services``.
+DEPLOY_STAMP = Path(
+    os.environ.get("SHELLTEAM_STATE_DIR", str(Path.home() / ".local/state/shellteam"))
+) / "deploy-applied"
+
+
+def deploy_fingerprint() -> str:
+    """sha256 over install.sh and the deployment templates, in byte order of
+    their paths. install.sh computes the same value (``deploy_fingerprint``)."""
+    files = [REPO_DIR / "install.sh", REPO_DIR / "deploy/nginx/shellteam.conf",
+             *sorted((REPO_DIR / "deploy/systemd").iterdir(), key=lambda f: f.name.encode())]
+    digest = hashlib.sha256()
+    for f in files:
+        digest.update(f.read_bytes())
+    return digest.hexdigest()
+
+
+def _deployment_is_current() -> bool:
+    try:
+        return DEPLOY_STAMP.read_text().strip() == deploy_fingerprint()
+    except FileNotFoundError:
+        return False
+
+
 def restart_services() -> None:
     """Ask systemd to restart the cockpit and the control plane.
 
-    The ``systemctl restart`` runs in its own transient unit, not as a child
-    of this API: stopping shellteam-api kills everything in the API's cgroup,
-    and a direct child was killed mid-call (the restart happened, but the API
+    When the checkout's deployment templates differ from what install.sh last
+    applied (a pull changed a unit or the nginx config), a plain restart would
+    run new code against old config, so the restart IS a re-run of install.sh,
+    the one idempotent apply step (it restarts the services itself).
+
+    Either way the command runs in its own transient unit, not as a child of
+    this API: stopping shellteam-api kills everything in the API's cgroup, and
+    a direct child was killed mid-call (the restart happened, but the API
     logged a false "refused"). ``--no-block`` returns once the unit is queued.
     Raises when systemd refuses to start it.
     """
-    proc = subprocess.run(
-        ["systemd-run", "--user", "--no-block", "--collect", "--quiet",
-         "--description=ShellTeam restart from Settings",
-         "systemctl", "--user", "restart", *RESTART_UNITS],
-        capture_output=True, text=True, timeout=10,
-    )
+    run = ["systemd-run", "--user", "--no-block", "--collect", "--quiet"]
+    if _deployment_is_current():
+        what = "Restart of " + " ".join(RESTART_UNITS)
+        argv = [*run, "--description=ShellTeam restart from Settings",
+                "systemctl", "--user", "restart", *RESTART_UNITS]
+    else:
+        what = "Re-apply of the install (the deployment changed since it was last applied)"
+        argv = [*run, "--description=ShellTeam re-apply from Settings",
+                f"--working-directory={REPO_DIR}", f"--setenv=PATH={os.environ.get('PATH', '')}",
+                "bash", str(REPO_DIR / "install.sh")]
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=10)
     if proc.returncode != 0:
-        log.error("Restart of %s refused by systemd: %s", " ".join(RESTART_UNITS), proc.stderr.strip())
+        log.error("%s refused by systemd: %s", what, proc.stderr.strip())
         raise RuntimeError(proc.stderr.strip() or f"systemd-run exited {proc.returncode}")
-    log.info("Restart of %s handed to systemd", " ".join(RESTART_UNITS))
+    log.info("%s handed to systemd", what)
 
 
 # ── Is a restart pending? (SHE-157) ─────────────────────────────────────────

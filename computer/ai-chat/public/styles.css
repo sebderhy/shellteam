@@ -18,9 +18,32 @@
     --border: rgba(255, 255, 255, 0.1);
     --green: #22c55e;
     --red: #ef4444;
+    /* Amber used as text: amber here, ink in the light theme (amber is a fill
+       there, never darkened into orange text). */
+    --accent-text: var(--accent);
     --font: 'Libre Franklin', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --mono: 'Spline Sans Mono', 'SF Mono', 'Cascadia Code', 'Menlo', monospace;
     --serif: 'Zilla Slab', Georgia, serif;
+}
+
+/* The light theme (SHE-217): warm paper, ink text, amber only as a fill with
+   dark text on it. theme.js sets data-theme on <html> before the first paint. */
+:root[data-theme="light"] {
+    --bg: #fbfaf7;
+    --surface: #f4f1ea;
+    --surface-el: #eae5da;
+    --text: #1c1915;
+    --text-muted: #5d564b;
+    --text-dim: #6b6256;
+    --accent: #f5a50b;
+    --accent-hover: #e8950a;
+    --accent-bg: rgba(245, 165, 11, 0.16);
+    --accent-border: rgba(245, 165, 11, 0.5);
+    --accent-active-bg: rgba(245, 165, 11, 0.3);
+    --accent-text: #1c1915;
+    --border: rgba(40, 30, 12, 0.13);
+    --green: #166534;
+    --red: #c62828;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
@@ -81,7 +104,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 .subscription-warning-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
 .subscription-warning-action {
     min-height: 34px; padding: 7px 11px; border: 1px solid rgba(245, 158, 11, 0.48);
-    border-radius: 7px; background: rgba(17, 15, 13, 0.44); color: var(--accent-hover);
+    border-radius: 7px; background: rgba(17, 15, 13, 0.44); color: var(--accent-text);
     font: 600 12px/1 var(--font); cursor: pointer; white-space: nowrap;
 }
 .subscription-warning-action:hover { background: rgba(245, 158, 11, 0.12); border-color: var(--accent); }
@@ -232,7 +255,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 
 /* --- Reports in this conversation (header button + menu) --- */
 .btn-reports { gap: 5px; padding: 5px 9px; }
-.btn-reports > svg { color: var(--accent); }
+.btn-reports > svg { color: var(--accent-text); }
 .btn-reports-count { font-variant-numeric: tabular-nums; }
 .reports-menu { min-width: 260px; max-width: 360px; max-height: 60vh; overflow-y: auto; padding-bottom: 4px; }
 .reports-menu .actions-item { border-radius: 0; }
@@ -278,7 +301,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 }
 .model-item { display: flex; align-items: center; gap: 10px; }
 .model-item-name { flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
-.model-item-check { color: var(--accent); font-weight: 700; flex-shrink: 0; }
+.model-item-check { color: var(--accent-text); font-weight: 700; flex-shrink: 0; }
 
 /* --- Setup Screen --- */
 .setup-screen {
@@ -314,7 +337,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 .setup-card p {
     color: var(--text-muted); font-size: 14px; line-height: 1.5; margin-bottom: 20px;
 }
-.setup-card p a { color: var(--accent); text-decoration: none; }
+.setup-card p a { color: var(--accent-text); text-decoration: none; }
 .setup-tabs {
     display: flex; gap: 0; margin-bottom: 16px;
     border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
@@ -359,7 +382,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
     font-size: 12px; color: var(--text-dim); line-height: 1.5; text-align: left;
 }
 .setup-hint a { color: var(--text-muted); text-decoration: underline; text-underline-offset: 2px; }
-.setup-hint a:hover { color: var(--accent); }
+.setup-hint a:hover { color: var(--accent-text); }
 .setup-hint code {
     background: var(--surface-el); padding: 2px 6px; border-radius: 4px;
     font-family: var(--mono); font-size: 11px; color: var(--text-muted);
@@ -457,7 +480,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 }
 .msg-interrupted .content {
     flex: 1; min-width: 0;
-    font-size: 13px; line-height: 1.5; color: var(--accent);
+    font-size: 13px; line-height: 1.5; color: var(--accent-text);
 }
 /* The message never reached the agent: louder than a plain stop, so nobody
    waits for an answer to it. */
@@ -467,7 +490,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 .retry-btn {
     flex-shrink: 0;
     background: transparent; border: 1px solid var(--accent-border);
-    color: var(--accent); border-radius: 8px;
+    color: var(--accent-text); border-radius: 8px;
     padding: 6px 14px; font-size: 13px; font-family: inherit; cursor: pointer;
     transition: background 0.15s, border-color 0.15s;
 }
@@ -483,9 +506,9 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 }
 /* Portable-sessions handoff: the visible beat when a conversation crosses
    agent families. Accented so the switch reads clearly in the demo. */
-.handoff-marker { color: var(--accent); font-weight: 600; }
+.handoff-marker { color: var(--accent-text); font-weight: 600; }
 .handoff-marker::before, .handoff-marker::after { background: var(--accent-border); }
-.fork-marker { color: var(--accent); font-weight: 600; }
+.fork-marker { color: var(--accent-text); font-weight: 600; }
 .fork-marker::before, .fork-marker::after { background: var(--accent-border); }
 
 .msg-user {
@@ -500,6 +523,15 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
     border-radius: 16px 16px 4px 16px;
     font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
 }
+
+/* SHE-233: a message the box has not confirmed. "sending" stays unstyled (a
+   confirmation normally lands within a second); only a real wait shows. */
+.msg-user.undelivered .bubble { opacity: 0.6; border-style: dashed; }
+.msg-user.undelivered::after {
+    content: "Not delivered yet. Resending when the connection is back";
+    margin: 3px 6px 0; font-size: 11px; color: var(--red);
+}
+.msg-user.undelivered.given-up::after { content: "Not delivered. Back in the message box"; }
 
 .msg-assistant { margin-bottom: 12px; }
 .msg-assistant .content {
@@ -530,11 +562,11 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
     cursor: pointer;
 }
 .code-copy:hover { color: var(--text); }
-.code-copy.copied { color: var(--accent); border-color: var(--accent); }
-.msg-assistant .content a { color: var(--accent); }
+.code-copy.copied { color: var(--accent-text); border-color: var(--accent); }
+.msg-assistant .content a { color: var(--accent-text); }
 .msg-assistant .content a.file-link { text-decoration: none; }
 .msg-assistant .content a.file-link code {
-    color: var(--accent); cursor: pointer;
+    color: var(--accent-text); cursor: pointer;
     text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px;
 }
 .msg-assistant .content a.file-link:hover code { background: var(--accent); color: #000; }
@@ -606,7 +638,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
     font-size: 10px; transition: transform 0.15s; color: var(--text-dim);
 }
 .tool-block.open .tool-chevron { transform: rotate(90deg); }
-.tool-name { font-weight: 600; color: var(--accent); white-space: nowrap; }
+.tool-name { font-weight: 600; color: var(--accent-text); white-space: nowrap; }
 .tool-preview {
     flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-family: var(--mono); font-size: 12px; color: var(--text-dim);
@@ -643,7 +675,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 }
 .ask-user-header {
     font-size: 11px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.5px; color: var(--accent); margin-bottom: 6px;
+    letter-spacing: 0.5px; color: var(--accent-text); margin-bottom: 6px;
 }
 .ask-user-options {
     display: flex; flex-wrap: wrap; gap: 8px;
@@ -705,7 +737,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
     border: 1px solid var(--accent-border); border-radius: 8px;
     background: var(--accent-bg);
     display: flex; align-items: center; gap: 10px;
-    font-size: 13px; color: var(--accent); font-weight: 500;
+    font-size: 13px; color: var(--accent-text); font-weight: 500;
 }
 .plan-banner .tool-spinner { border-top-color: var(--accent); }
 .plan-card {
@@ -714,7 +746,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 }
 .plan-card-header {
     padding: 10px 14px; background: var(--accent-bg);
-    font-size: 13px; font-weight: 600; color: var(--accent);
+    font-size: 13px; font-weight: 600; color: var(--accent-text);
     display: flex; align-items: center; gap: 8px;
 }
 .plan-card-body {
@@ -807,7 +839,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
     height: 42px; padding: 0 14px; border-radius: 21px; flex-shrink: 0;
     display: inline-flex; align-items: center; gap: 7px;
     border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-bg);
-    color: var(--accent); cursor: pointer; white-space: nowrap;
+    color: var(--accent-text); cursor: pointer; white-space: nowrap;
     font-family: var(--font); font-size: 13px; font-weight: 500;
     transition: background 0.15s, border-color 0.15s;
 }
@@ -876,7 +908,7 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 }
 .btn-audio-reply:hover { color: var(--text-muted); }
 .btn-audio-reply svg { width: 20px; height: 20px; }
-.btn-audio-reply.active { color: var(--accent); background: var(--accent-bg); }
+.btn-audio-reply.active { color: var(--accent-text); background: var(--accent-bg); }
 
 /* A spoken reply arrives as a voice message (SHE-175): a player bubble, the
    written text folded behind "Show text". */
@@ -896,6 +928,19 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
 .voice-folded > :not(.reply-audio) { display: none; }
 .reply-audio-note { color: var(--text-dim); flex-basis: 100%; }
 .reply-audio-error { color: var(--red); }
+
+/* A voice note written for a phone (SHE-238). */
+.voice-note { margin: 10px 0; }
+.voice-note .reply-audio { margin-bottom: 0; padding: 0 6px; }
+.voice-note .reply-audio:has(audio) { display: flex; width: 320px; padding: 8px 12px; }
+.voice-note .reply-audio audio { flex: 1; min-width: 0; margin: 0; }
+.voice-note-play {
+    min-height: 44px; padding: 0 12px; border: none; background: none; cursor: pointer;
+    font: inherit; font-size: 14px; font-weight: 600; color: var(--accent-text);
+}
+.voice-note-play:disabled { opacity: .6; cursor: default; }
+.voice-note summary { display: inline-block; padding: 12px 2px; cursor: pointer; font-size: 12px; color: var(--text-dim); text-decoration: underline; }
+.voice-note-text { white-space: pre-wrap; margin: 0; }
 
 /* Attachment preview strip */
 .image-previews {
@@ -928,6 +973,8 @@ a.report-link::after { content: " ⤢"; opacity: 0.6; font-size: 0.85em; }
     font-size: 13px; color: var(--text-muted); max-width: 200px;
 }
 .file-thumb.uploading { opacity: 0.5; }
+.file-thumb.failed { border: 1px dashed var(--red); color: var(--red); }
+.file-thumb.failed span { cursor: pointer; }
 .file-thumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* --- Keyboard shortcuts cheat sheet ("?", the jump box, Settings) --- */
@@ -1036,10 +1083,10 @@ kbd { font-family: var(--mono); }
     border-left: 3px solid var(--accent); background: var(--accent-bg); position: relative;
     cursor: pointer; /* click scrolls the transcript to the quoted source */
 }
-.qc-num { font-size: 11px; font-weight: 700; color: var(--accent); flex-shrink: 0; margin-top: 1px; }
+.qc-num { font-size: 11px; font-weight: 700; color: var(--accent-text); flex-shrink: 0; margin-top: 1px; }
 .qc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .qc-ref {
-    font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--accent);
+    font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--accent-text);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .qc-text {
@@ -1089,7 +1136,7 @@ kbd { font-family: var(--mono); }
     background: rgba(245, 158, 11, 0.08);
     border: 2px dashed var(--accent);
     align-items: center; justify-content: center;
-    font-size: 16px; font-weight: 600; color: var(--accent);
+    font-size: 16px; font-weight: 600; color: var(--accent-text);
 }
 .drop-overlay.visible { display: flex; }
 
@@ -1157,7 +1204,7 @@ kbd { font-family: var(--mono); }
     white-space: nowrap;
 }
 .session-filter:hover { border-color: var(--text-muted); color: var(--text-muted); }
-.session-filter.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+.session-filter.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-text); }
 .session-list {
     overflow-y: auto; flex: 1; min-height: 0;
 }
@@ -1210,7 +1257,7 @@ kbd { font-family: var(--mono); }
     font-size: 13px; color: var(--text-muted);
 }
 .file-item:hover, .file-item.selected { background: var(--surface-el); color: var(--text); }
-.file-item .match { color: var(--accent); font-weight: 600; }
+.file-item .match { color: var(--accent-text); font-weight: 600; }
 .file-empty { padding: 12px 14px; color: var(--text-dim); font-size: 13px; }
 
 /* --- Mobile --- */
@@ -1301,3 +1348,12 @@ kbd { font-family: var(--mono); }
     .composer { gap: 4px; padding-left: 4px; padding-right: 4px; }
 
 }
+
+/* Light theme (SHE-217): the few colours above that are written for a dark page. */
+:root[data-theme="light"] .subscription-warning-action { background: var(--surface); }
+:root[data-theme="light"] .setup-btn-openai { background: var(--surface-el); }
+:root[data-theme="light"] .setup-btn-openai:hover { background: var(--surface); }
+:root[data-theme="light"] .session-badge.project { color: #4338ca; }
+:root[data-theme="light"] .session-badge.model { color: #854d0e; }
+:root[data-theme="light"] .session-badge.turns { color: #166534; }
+:root[data-theme="light"] .session-badge.provider { color: #7e22ce; }

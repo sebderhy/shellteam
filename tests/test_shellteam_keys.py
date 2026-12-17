@@ -121,7 +121,7 @@ class TestPastingAShellTeamKeyInSecrets:
         assert not [r for r in app.routes if "feature-keys" in getattr(r, "path", "")]
         suggestions = client.get("/api/settings/secrets", headers=auth_header).json()["suggestions"]
         ours = {s["name"] for s in suggestions if s["group"] == "ShellTeam"}
-        assert ours == {"FIREWORKS_API_KEY", "ELEVENLABS_API_KEY", "COMPOSIO_API_KEY", "LINEAR_API_KEY"}
+        assert ours == {"FIREWORKS_API_KEY", "ELEVENLABS_API_KEY", "COMPOSIO_API_KEY", "LINEAR_API_KEY", "BROWSER_USE_API_KEY"}
 
 
 class TestAdoptingShellTeamsOwnFile:
@@ -183,8 +183,8 @@ class TestInternalAiStatus:
         assert resp.status_code == 200
         # One key can gate more than one capability: ElevenLabs is both the
         # cockpit's ears (stt) and its voice (tts).
-        assert resp.json() == {"stt": False, "tts": False, "pi": False}
+        assert resp.json() == {"stt": False, "tts": False, "pi": False, "browser_backup": False, "phone_replies": False}
         resp = self._get(client, monkeypatch, ELEVENLABS_API_KEY="el", FIREWORKS_API_KEY="fk")
-        assert resp.json() == {"stt": True, "tts": True, "pi": True}
+        assert resp.json() == {"stt": True, "tts": True, "pi": True, "browser_backup": False, "phone_replies": False}
 
 

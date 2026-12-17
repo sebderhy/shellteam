@@ -29,7 +29,7 @@ from api.services.content_inline import (
 MASTER = "fake-jwt-token"  # conftest's pinned OWNER_TOKEN
 LOCAL = {"host": "localhost"}
 BEARER = {"Authorization": f"Bearer {MASTER}"}
-FILE_ORIGIN = "http://127.0.0.1:80"  # FILE_PORT defaults to 80 in tests
+FILE_ORIGIN = "http://file-server"  # FILE_PORT defaults to 80 in tests
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\nfake"
 PNG_DATA_URI = b"data:image/png;base64," + base64.b64encode(PNG_BYTES)

@@ -115,24 +115,38 @@
         "GPT-6 Sol the day it shipped and is the family default. It needs Codex CLI >= 0.159: on",
         "0.156.0 a ChatGPT login refuses it ('not supported when using Codex with a ChatGPT",
         "account'). `ultra` is Codex's own mode, not an API effort, and answers on 6.1 Sol too.",
-        "Verified 2026-09-30 on codex-cli 0.159.2 against a ChatGPT login: sol max and sol ultra."
+        "Verified 2026-09-30 on codex-cli 0.159.2 against a ChatGPT login: sol max and sol ultra.",
+        "",
+        "GPT-6.2 Astra ($8/$40, 20% under GPT-6 Astra) and GPT-6.2 Sol ($2/$10, unchanged), both",
+        "released 2026-11-17 with 1.05M context and 128K output (developers.openai.com/api/docs/models/",
+        "gpt-6.2-astra and /gpt-6.2-sol), replace GPT-6 Astra and GPT-6.1 Sol at the same efforts (SHE-220).",
+        "OpenAI's model list no longer shows either predecessor. They need Codex CLI >= 0.166: on",
+        "0.165.0 a ChatGPT login refuses gpt-6.2-sol ('not supported when using Codex with a ChatGPT",
+        "account'). Verified 2026-11-18 against a ChatGPT login: sol max and sol ultra and astra max",
+        "answer on 0.170.0; sol max answers on 0.166.0 to 0.169.1 and is refused on 0.159.2 to 0.165.0.",
+        "",
+        "GPT-6.3 Astra (released 2026-12-11, same $8/$40 as GPT-6.2 Astra, gpt-6.3-astra) replaces",
+        "GPT-6.2 Astra at the same effort (SHE-241). It needs a newer Codex CLI: on 0.170.0 a ChatGPT",
+        "login refuses it ('not supported when using Codex with a ChatGPT account'). Verified",
+        "2026-12-12 against a ChatGPT login on 0.177.3: astra max and astra ultra answer, and 6.2 sol max still does."
       ],
       "models": [
         {
-          "id": "gpt-6-astra-max",
-          "name": "GPT-6 Astra (max)",
-          "cli": "gpt-6-astra",
+          "id": "gpt-6.3-astra-max",
+          "name": "GPT-6.3 Astra (max)",
+          "cli": "gpt-6.3-astra",
+          "replaces": ["gpt-6.2-astra-max", "gpt-6.2-astra", "gpt-6-astra-max", "gpt-6-astra"],
           "config": [
             "model_reasoning_effort=\"max\""
           ],
           "limit": { "context": 1050000 },
-          "cost": { "input": 10.0, "output": 50.0 }
+          "cost": { "input": 8.0, "output": 40.0 }
         },
         {
-          "id": "gpt-6.1-sol-ultra",
-          "name": "GPT-6.1 Sol (ultra)",
-          "cli": "gpt-6.1-sol",
-          "replaces": ["gpt-6-sol-ultra"],
+          "id": "gpt-6.2-sol-ultra",
+          "name": "GPT-6.2 Sol (ultra)",
+          "cli": "gpt-6.2-sol",
+          "replaces": ["gpt-6.1-sol-ultra", "gpt-6-sol-ultra"],
           "config": [
             "model_reasoning_effort=\"ultra\""
           ],
@@ -140,10 +154,10 @@
           "cost": { "input": 2.0, "output": 10.0 }
         },
         {
-          "id": "gpt-6.1-sol-max",
-          "name": "GPT-6.1 Sol (max)",
-          "cli": "gpt-6.1-sol",
-          "replaces": ["gpt-6-sol-max", "gpt-6-sol"],
+          "id": "gpt-6.2-sol-max",
+          "name": "GPT-6.2 Sol (max)",
+          "cli": "gpt-6.2-sol",
+          "replaces": ["gpt-6.1-sol-max", "gpt-6.1-sol", "gpt-6-sol-max", "gpt-6-sol"],
           "config": [
             "model_reasoning_effort=\"max\""
           ],

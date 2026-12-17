@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { splitContent, textWithImagePaths } from "./attachments.mjs";
-import { CodingAgent } from "./coding-agent.mjs";
+import { CodingAgent, subagentInput } from "./coding-agent.mjs";
 import { antigravityLayerArgs } from "./agent-layer.mjs";
 import { cliModelForId } from "./model-catalog.mjs";
 
@@ -18,6 +18,11 @@ const TOOLS = {
   multi_replace_file_content: ["Edit", (p) => ({ file_path: p.TargetFile ?? p.Path ?? "" })],
   write_file: ["Write", (p) => ({ file_path: p.Path ?? p.TargetFile ?? "" })],
   write_to_file: ["Write", (p) => ({ file_path: p.TargetFile ?? p.Path ?? "" })],
+  // A sub-agent: one "Agent" block, as for Claude and Codex (SHE-245). agy
+  // runs it inside the tool call and streams none of its steps, so the block
+  // shows working until the call ends. Parameter names read from the agy
+  // binary (invoke_subagent.prompt), not yet seen in a real stream.
+  invoke_subagent: ["Agent", (p) => subagentInput(p.Prompt ?? p.prompt ?? p.Task)],
 };
 
 function toolOf(info) {
@@ -244,10 +249,12 @@ export class AntigravityAgent extends CodingAgent {
         const tool = toolOf(step.tool_info || { name: step.tool_name });
         this.emit("tool_start", { id, name: tool.name });
         this.emit("tool_input", { id, input: tool.input });
+        if (tool.name === "Agent") this._subagentBegin(id);
       }
       if (step.state === "DONE") {
         const output = step.tool_info?.output;
         this.emit("tool_result", { id, content: output ? String(output) : "Done" });
+        this._subagentEnd(id);
       }
     }
   }

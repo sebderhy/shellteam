@@ -11,6 +11,8 @@ import { dirname, join } from "node:path";
 const chat = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../public/chat.js"), "utf8");
 const m = chat.match(/    async speakReply\(container, markdown\) \{[\s\S]*?\n    \},\n/);
 assert.ok(m, "chat.js must define speakReply");
+const helpers = chat.match(/    async fetchSpeech\(text, language\) \{[\s\S]*?\n    \},\n\n    truncatedNote\(\) \{[\s\S]*?\n    \},\n/);
+assert.ok(helpers, "chat.js must define fetchSpeech and truncatedNote");
 
 function el(tag) {
   const classes = new Set();
@@ -40,9 +42,9 @@ function run(response) {
     scrollToBottom: () => {},
     console: { warn() {}, error() {} },
   };
-  const speakReply = new Function(...Object.keys(env), `return ({ stopSpeaking() {}, ${m[0]} }).speakReply;`)(...Object.values(env));
-  const self = { stopSpeaking() {}, currentAudio: null };
-  return speakReply.call(self, container, "Hello there").then(() => ({ container, played, player: container.children[0] }));
+  const chatPart = new Function(...Object.keys(env), `return ({ ${helpers[0]} ${m[0]} });`)(...Object.values(env));
+  const self = { ...chatPart, stopSpeaking() {}, currentAudio: null };
+  return self.speakReply(container, "Hello there").then(() => ({ container, played, player: container.children[0] }));
 }
 
 const ok = (status, headers = {}) => ({ status, ok: status < 400, headers: { get: (k) => headers[k] ?? null }, blob: async () => ({}), json: async () => ({ error: "No voice key" }) });

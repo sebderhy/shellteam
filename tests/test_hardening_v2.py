@@ -197,7 +197,7 @@ class TestPathTraversalProtection:
         """Normal paths with dots (file.txt) should still work."""
         from api.routers.proxy import proxy_subdomain
 
-        respx.get("http://172.20.0.5:80/public/file.txt").mock(
+        respx.get("http://file-server/public/file.txt").mock(
             return_value=httpx.Response(200, text="content")
         )
 
@@ -222,7 +222,7 @@ class TestPathTraversalProtection:
         """Only traversal segments should be blocked; '..' inside a filename is valid."""
         from api.routers.proxy import proxy_subdomain
 
-        respx.get("http://172.20.0.5:80/public/report..final.txt").mock(
+        respx.get("http://file-server/public/report..final.txt").mock(
             return_value=httpx.Response(200, text="content")
         )
 

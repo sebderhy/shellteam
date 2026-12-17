@@ -23,7 +23,7 @@ from api.services.report_review import PICKER_MARK, EditNotApplicable, apply_tex
 MASTER = "fake-jwt-token"
 LOCAL = {"host": "localhost"}
 BEARER = {"Authorization": f"Bearer {MASTER}"}
-FILE_ORIGIN = "http://127.0.0.1:80"
+FILE_ORIGIN = "http://file-server"
 MARK = f"data-{PICKER_MARK}"
 
 REPORT_HTML = "<html><body><h1>Deck</h1><p class='lead'>Hello there</p></body></html>"

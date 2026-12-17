@@ -19,13 +19,13 @@ a set of `systemd --user` services owned by one non-root user. See
 |---|---|---|
 | Ubuntu 22.04+ or Debian 12+ | The installer uses `apt` | `cat /etc/os-release` |
 | A **non-root** user | Services run as `systemd --user`; install refuses root | `id -u` (must NOT be 0) |
-| **Passwordless `sudo`** for that user | The installer uses `sudo` for apt/setcap/linger and won't be able to answer a password prompt unattended | `sudo -n true && echo ok` |
+| **Passwordless `sudo`** for that user | The installer uses `sudo` for apt and linger and won't be able to answer a password prompt unattended. No sudo at all (a work machine)? See [§4.6](#46-a-machine-without-root-company-vdi-shared-server) | `sudo -n true && echo ok` |
 | `systemd` with user lingering allowed | Keeps services up after logout / across reboots | `systemctl --user` works |
 | Outbound internet | Fetches Node, uv, npm CLIs | — |
-| Free ports `8000`, `3456`, `80` | API, cockpit, file server | `ss -ltnp` |
+| Free ports `8000`, `3456` | API, cockpit (the file server uses a unix socket, not a port) | `ss -ltnp` |
 
 > Ports taken? They're all configurable in `.env` (`API_PORT`, `AI_CHAT_PORT`,
-> `FILE_PORT`, and `STEEL_PORT` for the browser module) — see [§6 Changing
+> and `STEEL_PORT` for the browser module) — see [§6 Changing
 > ports](#changing-ports). The installer also auto-picks the next free port if a
 > default is busy. You don't need the
 > defaults free; just pick free ones.
@@ -401,6 +401,62 @@ previews) is one upstream: `127.0.0.1:$API_PORT`.
 
 ---
 
+### 4.6 A machine without root (company VDI, shared server)
+
+No `sudo`, default ports taken, only rootless Docker, a short hostname with no
+wildcard DNS: that is a normal work machine, and `--no-root` is the install for
+it. It calls no root command at all.
+
+```bash
+./install.sh --no-root --plan     # only checks the machine and says what is missing
+./install.sh --no-root            # install; add --full for the full harness
+```
+
+- **What must already be there:** `git`, `curl`, `python3`, `make`, a C++
+  compiler, `nginx`, Node 22.19+, and a `systemd --user` session (log in with
+  ssh, not `su`). The installer lists everything missing at once, before it
+  changes anything. Your IT team installs the system ones; Node and nginx also
+  work unpacked under your home: put Node's `bin/` first in `PATH`, and name
+  nginx with `NGINX_BIN=/path/to/nginx` (the installer remembers both).
+- **Always a token.** A machine without root is treated as shared: the install
+  generates a strong `OWNER_TOKEN`, and every ShellTeam service checks a
+  credential itself, so other accounts on the machine cannot use it
+  ([SECURITY.md](SECURITY.md), "A machine other people can log in to").
+- **Reaching it.** By default everything listens on localhost. From your
+  laptop, tunnel both ports (the installer prints the exact line):
+
+  ```bash
+  ssh -N -L 8000:127.0.0.1:8000 -L 3456:127.0.0.1:3456 you@devbox   # then open http://127.0.0.1:8000
+  ```
+
+  To open it directly on a private network instead (a company VPN, also from
+  a phone on it), name the machine the way your browser reaches it:
+
+  ```bash
+  ./install.sh --no-root --lan-host devbox,devbox.corp.example      # then open http://devbox:8000
+  ```
+
+  This is plain HTTP, gated by the token. It is right for a private network and
+  wrong for a machine with a public address. If traffic leaves that network,
+  put your company's TLS proxy in front instead (§4.5).
+- **Rootless Docker** works for the browser module: no docker group, no sudo.
+  The browser's host firewall needs root and is skipped (the installer says
+  so). On a machine other people can log in to, leave the browser module off:
+  its local port has no sign-in.
+- **A home folder shared between machines (NFS)** carries one ShellTeam. The
+  installer notices the shared home and pins the services to the machine you
+  install on, so the other machines never start them; a second cockpit on the
+  same home refuses to start. Move it with `./install.sh --move-here`; run a
+  second one from its own home folder (`HOME=/local/path ./install.sh ...`).
+- **Staying up after logout** needs "linger" for your account. Many systems
+  let you turn it on yourself and the installer tries; if not, it says so, and
+  an administrator runs `loginctl enable-linger <you>` once.
+- **Updates** work the same way: the nightly update and "Restart ShellTeam"
+  re-run the installer, which stays no-root (recorded in `.env`).
+
+Not available without root: `--remote` / `--domain` (Caddy and ports 80/443),
+the command log, and the browser firewall.
+
 ## 5. Sign in to the agents
 
 The **recommended** way to run the coding agents is a **subscription login** — no
@@ -509,26 +565,23 @@ and **one** command to apply them all:
 |---|---|---|---|
 | Control plane (dashboard + API) | `API_PORT` | `8000` | On a public domain, `./install.sh --domain` re-renders the Caddyfile to match; if you edit `.env` by hand, update the `reverse_proxy` targets too. |
 | Cockpit (ai-chat) | `AI_CHAT_PORT` | `3456` | — |
-| File server (nginx, serves `$HOME`) | `FILE_PORT` | `80` | Any free port works. `>= 1024` needs no privileged bind, so the installer skips `setcap`. |
 | Steel browser (browser module only) | `STEEL_PORT` | `3877` | Loopback container port. Deliberately off `:3000` so your own dev servers can use it; the installer auto-picks a free port on collision. |
 
-All four are reserved from your own apps: a request to `owner-<that-port>` is never proxied to a user server, and none can be made public.
+The file server (nginx, serves `$HOME`) has no port: it listens on a unix socket in your runtime dir (`$XDG_RUNTIME_DIR/shellteam/files.sock`), which only your own processes can open.
+
+All three are reserved from your own apps: a request to `owner-<that-port>` is never proxied to a user server, and none can be made public.
 
 To change any of them:
 
 ```bash
 cd /path/to/shellteam
-sed -i 's|^FILE_PORT=.*|FILE_PORT=8081|'   .env   # example: move the file server off :80
 sed -i 's|^API_PORT=.*|API_PORT=8001|'     .env   # example: move the API off :8000
 ./install.sh                                       # re-render units + nginx, restart everything
 ```
 
-Re-running `./install.sh` is the canonical "apply" step — it's idempotent and
-re-renders the nginx config (whose `listen` port is baked in at install time).
-`API_PORT` and `AI_CHAT_PORT` also take effect on a bare
-`systemctl --user restart shellteam-api shellteam-ai-chat` (they're read from
-`.env` at process start), but `FILE_PORT` needs the re-render — so when in doubt,
-just re-run `./install.sh`.
+Re-running `./install.sh` is the canonical "apply" step: it is idempotent and
+re-renders the units and the nginx config. "Restart ShellTeam" in Settings does
+the same on its own when a pull changed a unit or the nginx config.
 
 If you're on a public domain and changed `API_PORT`, re-run `./install.sh --domain
 <your-domain>` (it re-renders the Caddyfile to the new port), or update it by hand:
@@ -548,10 +601,9 @@ sudo systemctl reload caddy
 | `install.sh` hangs / fails on a `sudo` step | No passwordless sudo | See §0; grant NOPASSWD or run interactively |
 | `/health` refused | API not running | `journalctl --user -u shellteam-api -n 80` — usually a `.env` syntax error or missing dep |
 | Dashboard 404 / wrong host | Request `Host` not in `MAIN_HOSTS` | Localhost: use `127.0.0.1`/`localhost`. Domain: ensure `APP_DOMAIN` + `VPS_IP` are set in `.env` and services restarted |
-| Installer says "moving `API_PORT`/`FILE_PORT` to :NNNN" | A default port was already taken | Nothing to do — ShellTeam auto-picks the next free port and records it in `.env`. Override in `.env` + re-run if you want a specific port (see [§6 Changing ports](#changing-ports)) |
+| Installer says "moving `API_PORT`/`AI_CHAT_PORT` to :NNNN" | A default port was already taken | Nothing to do — ShellTeam auto-picks the next free port and records it in `.env`. Override in `.env` + re-run if you want a specific port (see [§6 Changing ports](#changing-ports)) |
 | `--remote` / `--domain` refuses: "something other than Caddy serves :80/:443" | You already run a web server / reverse proxy there | Expected — ShellTeam won't seize those ports. Follow **§4.5**: install without the flag, set `OWNER_TOKEN` + `APP_DOMAIN` in `.env`, and add the vhost on your existing proxy |
 | `--remote` / `--domain` refuses: "Refusing to overwrite the existing /etc/caddy/Caddyfile" | You already manage Caddy for your own site | Expected safety stop — your Caddyfile was backed up, not touched. Add a ShellTeam site block (reverse-proxy your hostname to `127.0.0.1:$API_PORT`) to your own Caddyfile, or move it aside to let ShellTeam manage Caddy |
-| nginx won't bind `FILE_PORT` (privileged `:80`) | `setcap` didn't apply | Re-run `sudo setcap cap_net_bind_service=+ep "$(readlink -f "$(command -v nginx)")"` then restart `shellteam-nginx` — or set `FILE_PORT` ≥ 1024 in `.env` and re-run `./install.sh` (no setcap needed) |
 | Services die after logout | Linger not enabled | `sudo loginctl enable-linger "$USER"` |
 | Caddy: no certificate | DNS not pointing at VPS yet, or port 80/443 blocked | Verify the §4.3 `dig` check, open the firewall for 80/443, check `journalctl -u caddy` |
 | 401 on every request (domain mode) | `OWNER_TOKEN` set (correct) but not presented | Send `Authorization: Bearer <token>` (curl) or log in via the browser prompt (`?token=` is only redeemed once on `GET /` — it is not a general auth param) |

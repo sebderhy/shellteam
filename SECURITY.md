@@ -56,6 +56,62 @@ can reach. Two rules make that survivable:
 This is a real wall, not a complete one: an agent can still talk to anything on
 localhost that has no password, and to the network.
 
+## The backup browser (optional, Browser Use)
+
+With a Browser Use key in Settings, an agent that a site refuses can switch
+its chat to a Browser Use cloud browser
+([docs/decisions/20261123-backup-browser.md](docs/decisions/20261123-backup-browser.md)).
+What that means:
+
+- **The pages it opens are loaded on Browser Use's machines**, and they see
+  what the agent does there. It is signed in to nothing: agents are told never
+  to sign in there and never to use it for a site you are signed in to here.
+- **It disguises itself and solves captchas**, unlike the box's own browser.
+  Some sites forbid that in their terms.
+- **The key stays in the control plane.** The cockpit gets only the browser's
+  address, which is itself a credential (whoever has it drives that browser
+  until it stops), and never passes it to an agent or a log.
+- **The same gate applies**: the owner's turn, one chat at a time. You watch it
+  and take over from the Browser tab.
+- **Bounded**: each one stops after 30 minutes at most, enforced by Browser Use.
+
+## A machine other people can log in to
+
+A company VDI, a lab server, a shared build machine: other accounts exist, and
+"it only listens on localhost" protects nothing, because localhost belongs to
+every account on the machine. ShellTeam does not trust an address anywhere
+(SHE-226, [docs/decisions/20261122-no-trust-by-address.md](docs/decisions/20261122-no-trust-by-address.md)):
+
+- **The control plane** asks for the sign-in from every client, the box's own
+  address included.
+- **The cockpit** (which holds a shell) checks a credential on its own socket:
+  the box's internal secret, which the control plane presents after
+  authenticating you, or your sign-in, confirmed by the control plane.
+- **The file server** has no port. It listens on a unix socket in your runtime
+  directory that only your own processes can open.
+
+`scripts/qa/shared-machine.sh` starts a real isolated stack and knocks on each
+door with no credential; it runs before every release.
+
+What this does **not** cover, so decide with it in mind:
+
+- **The browser module.** The browser container's port and the gate in front
+  of it are local ports with no credential. Another account on the machine can
+  drive the agents' browser, sites you signed in to included. Leave the
+  browser module off on a shared machine.
+- **Apps your agents start.** A dev server on a local port is open to the
+  other accounts, as it would be without ShellTeam.
+- **File permissions.** Your home directory must not be readable by others
+  (`chmod 700 ~`): conversations and project files live there. `.env` is
+  written 0600.
+- **No `OWNER_TOKEN`.** An empty token means "this machine is mine alone" and
+  everything is open, which a plain local install on your own box uses.
+  Never run a shared machine that way: `./install.sh --no-root` (the install
+  for a machine without root) always generates one, and a plain install warns
+  when it sees other accounts.
+- **Root.** Whoever administers the machine can read everything, as with any
+  account on it.
+
 ## The honest comparison: SSH vs a web command center
 
 If you run agents over SSH + tmux today, you expose **one battle-hardened
@@ -99,7 +155,8 @@ Two things follow from taking that seriously:
      subdomains never even receive it. It alone unlocks the terminal, the API's
      mutating routes, and file writes. Since SHE-136 it is **never
      `OWNER_TOKEN`**: each sign-in (login, enrollment link, `/?token=`) mints a
-     random session that expires (`SESSION_TTL_DAYS`), is stored hashed, and is
+     random session that ends after `SESSION_TTL_DAYS` without use or at
+     `SESSION_MAX_DAYS` from sign-in (SHE-237), is stored hashed, and is
      revoked by "Log out everywhere" or by rotating `OWNER_TOKEN`. The token
      itself only signs you in and works as a Bearer header for in-box tooling.
      ([decision](docs/decisions/20261104-sessions-not-the-master-token.md))
@@ -256,9 +313,9 @@ closed. Its value was defense-in-depth and deployment-footgun hardening, since
 several controls depended on the operator deploying correctly. Fixed in response,
 so the *code* fails safe rather than trusting the operator:
 
-- **In-box trust now derives from the validated transport peer** (uvicorn's
-  `request.client.host`), not a raw `X-Forwarded-For` — a spoofed `127.0.0.1`
-  can't claim owner trust even if the port is ever exposed.
+- **No in-box trust at all** (since SHE-226): the review made the shortcut
+  read the validated transport peer instead of a raw `X-Forwarded-For`; it is
+  now gone, and a request from the box signs in like any other.
 - **Fail-closed on a tokenless public bind:** the control plane refuses to start
   when `APP_DOMAIN` is public but `OWNER_TOKEN` is empty (override:
   `ALLOW_TOKENLESS_PUBLIC=1` for a trusted private overlay).

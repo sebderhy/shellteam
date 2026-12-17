@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from api.config import APP_DOMAIN, APP_URL, FILE_PORT, OWNER_TOKEN, OWNER_USERNAME, reserved_service_ports
@@ -13,6 +14,8 @@ from api.services import sessions
 from api.services.auth import (
     MASTER_COOKIE,
     request_is_https,
+    request_is_owner,
+    session_cookie_ended,
     clear_session_cookies,
     get_user_profile,
     start_session,
@@ -47,13 +50,22 @@ class LoginRequest(BaseModel):
 
 
 @router.get("/session")
-async def session_status(user: dict = Depends(get_current_user)):
-    """Cheap authed probe for the dashboard's login gate (401 when not signed in).
+async def session_status(request: Request):
+    """Cheap probe for the dashboard's login gate (401 when not signed in).
 
     The master cookie is HttpOnly, so page JS can't inspect it — it asks the
-    server instead.
+    server instead. Signed in: ``ends_at``, this sign-in's hard limit, so the
+    dashboard warns before it (SHE-237). Not signed in: ``expired`` says whether
+    this browser's sign-in ended, so it is told why instead of a bare prompt.
     """
-    return {"authenticated": True}
+    if not request_is_owner(request):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Not signed in", "expired": session_cookie_ended(request)},
+            headers={"Cache-Control": "no-store"},
+        )
+    rec = _current_session(request)
+    return {"authenticated": True, "ends_at": sessions.hard_expires(rec) if rec else None}
 
 
 @router.post("/login")

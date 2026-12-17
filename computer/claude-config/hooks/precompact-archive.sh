@@ -7,6 +7,9 @@
 
 set -euo pipefail
 
+# A private ShellTeam chat leaves no archive (SHE-244).
+[ "${SHELLTEAM_PRIVATE:-}" = "1" ] && exit 0
+
 input=$(cat)
 transcript_path=$(echo "$input" | jq -r '.transcript_path // empty')
 

@@ -36,6 +36,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "search":
             print(search.render(search.search(home, cwd, " ".join(args.words), everything=args.all)))
+        elif os.environ.get("SHELLTEAM_PRIVATE") == "1":
+            # A private chat reads memory but never writes to it (SHE-244).
+            raise ValueError("this chat is private: nothing from it goes into memory, so no note was left")
         else:
             note = notes.add(home, cwd, " ".join(args.text), agent=_agent())
             where = "~" if not note["level"] else f"~/{note['level']}"

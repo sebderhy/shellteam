@@ -244,15 +244,44 @@ def start_session(
     minted = sessions.mint(
         kind, ip=_client_ip(request), ua=request.headers.get("user-agent"), parent=parent
     )
-    apply_session_cookies(response, minted, secure=request_is_https(request))
+    apply_session_cookies(
+        response, minted.token, minted.files_cred, minted.hard_expires, secure=request_is_https(request)
+    )
     return minted
+
+
+def refresh_session_cookies(response: Response, request: Request) -> None:
+    """Re-issue this browser's live session cookies with their full life.
+
+    Cookies set before SHE-237 end with the old absolute 14 days; the session
+    behind them now lives on with use, so the dashboard re-issues them on each
+    load (same values, longer Max-Age) or the browser would drop them anyway."""
+    token = request.cookies.get(MASTER_COOKIE)
+    rec = sessions.lookup(token)
+    if rec is None:
+        return
+    apply_session_cookies(
+        response, token, sessions.files_cred_for(rec["id"]), sessions.hard_expires(rec),
+        secure=request_is_https(request),
+    )
+
+
+def session_cookie_ended(request: Request) -> bool:
+    """True when this browser carries a session cookie whose sign-in has ended
+    (SHE-237): the owner's own browser, to be told so, not a stranger. Only the
+    shape is checked: an ended session's record is gone."""
+    token = request.cookies.get(MASTER_COOKIE) or ""
+    parts = token.split(".")
+    return len(parts) == 3 and parts[0] == "s1" and all(parts) and sessions.lookup(token) is None
 
 
 def request_is_https(request: Request) -> bool:
     return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
 
 
-def apply_session_cookies(response: Response, minted: sessions.Minted, secure: bool) -> None:
+def apply_session_cookies(
+    response: Response, token: str, files_cred: str, hard_expires: int, secure: bool
+) -> None:
     """Set the split-credential session cookies (and clear the legacy one).
 
     - session → HttpOnly, HOST-ONLY (no ``domain=``): page JavaScript can never
@@ -265,17 +294,20 @@ def apply_session_cookies(response: Response, minted: sessions.Minted, secure: b
       deleted: it is a distinct cookie (different Domain attribute) that would
       otherwise linger, readable, for its remaining year.
     """
-    max_age = max(0, int(minted.expires - time.time()))
+    # Past the session's hard limit (SHE-237): the session itself ends after
+    # 14 days without use or at the limit; the cookie lingers a while longer
+    # so an ended sign-in is told so instead of being taken for a stranger.
+    max_age = max(0, int(hard_expires + sessions.COOKIE_GRACE - time.time()))
     response.set_cookie(
         MASTER_COOKIE, "", max_age=0, domain=APP_DOMAIN, path="/",
         secure=secure, httponly=False, samesite="lax",
     )
     response.set_cookie(
-        MASTER_COOKIE, minted.token, max_age=max_age, path="/",
+        MASTER_COOKIE, token, max_age=max_age, path="/",
         secure=secure, httponly=True, samesite="lax",
     )
     response.set_cookie(
-        FILES_COOKIE, minted.files_cred, max_age=max_age, domain=APP_DOMAIN,
+        FILES_COOKIE, files_cred, max_age=max_age, domain=APP_DOMAIN,
         path="/", secure=secure, httponly=True, samesite="lax",
     )
 

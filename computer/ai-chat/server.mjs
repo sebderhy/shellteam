@@ -1,3 +1,5 @@
+import "./lib/node-version.mjs"; // first: refuses to start on a Node that is too old
+import { withPhoneNote } from "./lib/phone-note.mjs";
 import { createServer } from "node:http";
 import {
   readFileSync,
@@ -22,6 +24,7 @@ import {
 } from "./lib/projects.mjs";
 import { recordUse } from "./lib/ui-use.mjs";
 import { createBrowserGate } from "./lib/browser-gate.mjs";
+import { createBrowserBackups } from "./lib/browser-backup.mjs";
 import { chatOfLocalPort } from "./lib/peer-chat.mjs";
 import { BROWSER_GATE_PORT, STEEL_PORT } from "./lib/constants.mjs";
 import { moveInPrompt, recordSessionMove } from "./lib/project-move.mjs";
@@ -78,6 +81,8 @@ import {
   hasSlot,
   flushTabs,
   deleteSlot,
+  destroyPrivateSlot,
+  idlePrivateSlots,
   renameSlot,
   reorderSlots,
   startAgent,
@@ -130,12 +135,20 @@ import {
 import { internalCallerAuthorized } from "./lib/internal-auth.mjs";
 import { maskSocket, scrubMasterToken } from "./lib/secret-mask.mjs";
 
+import { ownerGateFromEnv } from "./lib/owner-gate.mjs";
+import { claimState, keepState, releaseState, EXIT_STATE_HELD, HOST as STATE_HOST } from "./lib/state-owner.mjs";
+import { TABS_FILE } from "./lib/constants.mjs";
+
+// SHE-226: the cockpit checks who is asking, on its own socket. Built while
+// OWNER_TOKEN is still in the environment (only whether it is set is kept).
+const ownerGate = ownerGateFromEnv();
 // SHE-147: no agent, shell or tool this cockpit starts inherits the master token.
 scrubMasterToken();
 import { createLiveDelegationBroker } from "./lib/delegation-broker.mjs";
 import { collectUsageCached } from "./lib/usage.mjs";
 import { aiAvailability, startAiAvailabilityPolling } from "./lib/ai-availability.mjs";
 import { refuseCrossSite, frameAncestors } from "./lib/request-gate.mjs";
+import { sendId, alreadyTaken, markTaken } from "./lib/send-receipts.mjs";
 
 // --- State ---
 const browserSockets = new Set();
@@ -182,6 +195,9 @@ function broadcast(obj) {
 // take the browser (agents are refused until it is handed back), one chat
 // browses at a time, and the cockpit knows which chat that is.
 let browserGate = null;
+// The backup browser (SHE-232): per chat, a Browser Use browser the gate sends
+// that chat to. The control plane holds the key; with none, `on` says so.
+const browserBackups = createBrowserBackups();
 const BROWSER_HANDED_BACK = `<cockpit-notice>
 The owner has handed the browser back to you. The page may have changed while they had it: look at it again (take a snapshot) before you act, then continue what you were doing.
 </cockpit-notice>`;
@@ -210,12 +226,21 @@ async function handBrowserBack() {
   broadcast(buildStatus());
 }
 
+/** The gate's state, plus the owner's live view when the chat browsing is on
+ *  the backup browser (SHE-232). Sent to the owner's pages only. */
+function browserState() {
+  const s = browserGate.state();
+  const chat = s.holder != null ? String(s.holder) : null;
+  return { ...s, backup: chat ? browserBackups.liveUrlFor(chat) : null };
+}
+
 function startBrowserGate() {
   // An employee's cockpit reaches its own browser sidecar: no gate there.
   if (!enabledModules().includes("browser") || browserProxyEnabled()) return;
   const slotOf = (chat) => listSlots().find((s) => String(s.id) === chat);
   browserGate = createBrowserGate({
-    upstream: `ws://127.0.0.1:${STEEL_PORT}`,
+    upstream: (chat) => browserBackups.wsFor(chat) || `ws://127.0.0.1:${STEEL_PORT}`,
+    backup: (chat, on) => (on ? browserBackups.on(chat) : browserBackups.off(chat)),
     identify: chatOfLocalPort,
     chatName: (chat) => slotOf(chat)?.label || (chat === "terminal" ? "an agent in the terminal" : `chat ${chat}`),
     isWorking: (chat) => { const s = slotOf(chat); return s ? s.isGenerating : null; },
@@ -238,6 +263,17 @@ function startBrowserGate() {
 }
 
 setBroadcast(broadcast);
+// One machine holds the cockpit's state at a time (SHE-227): on a home folder
+// shared by several machines, a second cockpit must not touch the first one's
+// tabs or resume its tasks.
+{
+  const claim = claimState(TABS_FILE);
+  if (claim.held) {
+    console.error(`[ai-chat] NOT STARTING: the cockpit state in ${HOME} is in use by machine "${claim.by}" (seen ${claim.seenSecondsAgo}s ago), and this is "${STATE_HOST}". This home folder is shared between machines; ShellTeam runs on one of them at a time. Stop it there first (systemctl --user stop shellteam-ai-chat), or give this machine its own home.`);
+    process.exit(EXIT_STATE_HELD);
+  }
+  keepState(TABS_FILE);
+}
 restoreSlots();
 startBrowserGate();
 startTranscriptKeeper();
@@ -334,11 +370,14 @@ function buildStatus(overrides = {}) {
     // the client hides the workspace switcher and shows a lock badge —
     // enforcement itself is server-side (set_cwd guard + session-manager clamp).
     workspaceLock: WORKSPACE_LOCK,
+    // This cockpit answers every `send` that carries an id with `send_ack`
+    // (SHE-233). The page resends only to a cockpit that says so (SHE-234).
+    confirmsSends: true,
     guestName: GUEST_NAME,
     home: HOME,
     projects: listProjects(),
     // Who has the browser: the owner or the agents, and which chat (SHE-170).
-    browser: browserGate ? browserGate.state() : null,
+    browser: browserGate ? browserState() : null,
     model: loadModel(),
     cwd: getCwd(primaryId),
     sessionId: getSessionId(primaryId),
@@ -396,8 +435,11 @@ const FRAME_HEADERS = (req) => ({
 });
 
 function handleFileAPI(req, res) {
-  const forwarded = req.headers["x-forwarded-by"];
-  if (forwarded !== "nginx") {
+  // The editor's backend: writes, deletes, whole-folder zips. Only the control
+  // plane may call it (its secret, which no browser holds), and only for a
+  // request that came through the owner-only editor path (its marker). The
+  // cockpit's own origin renders untrusted model output and gets neither.
+  if (req.headers["x-forwarded-by"] !== "control-plane" || !ownerGate.isControlPlane(req)) {
     jsonResponse(res, 403, { error: "Direct access forbidden" });
     return;
   }
@@ -516,11 +558,36 @@ const handleUpload = sharedHandleUpload;
 
 // --- HTTP Server ---
 
-function handleRequest(req, res) {
+// What someone with no sign-in gets (SHE-226). A person who opened the cockpit
+// address directly is pointed at the dashboard, where the sign-in lives.
+function refuseUnsigned(req, res, status) {
+  console.warn(`[ai-chat] refused ${req.method} ${req.url.split("?")[0]}: ${status === 503 ? "the control plane did not answer" : "no valid sign-in"}`);
+  if (status === 401 && req.method === "GET" && (req.headers.accept || "").includes("text/html")) {
+    const host = (req.headers.host || "").replace(/:\d+$/, "");
+    const dashboard = `//${host}:${Number(process.env.API_PORT || 8000)}/`;
+    res.writeHead(401, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(`<!doctype html><meta charset="utf-8"><title>Sign in</title><body style="font-family:sans-serif;background:#0a0a0a;color:#aaa;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><p>Sign in on the <a style="color:#f59e0b" href="${dashboard}" target="_top">ShellTeam dashboard</a> first.</p>`);
+    return;
+  }
+  jsonResponse(res, status, { error: status === 503 ? "The control plane did not answer" : "Sign in required" });
+}
+
+async function handleRequest(req, res) {
   const refused = refuseCrossSite(req, PORT);
   if (refused) {
     console.warn(`[ai-chat] refused ${req.method} ${req.url}: ${refused}`);
     jsonResponse(res, 403, { error: "Cross-site request refused" });
+    return;
+  }
+  // Liveness for the installer and the control plane: says nothing but "up".
+  if (req.url === "/healthz" && req.method === "GET") {
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("ok");
+    return;
+  }
+  const signed = await ownerGate.check(req);
+  if (!signed.ok) {
+    refuseUnsigned(req, res, signed.status);
     return;
   }
   // Employee "Browser" tab: forward /ui/* + /v1/* to this employee's OWN Steel
@@ -928,13 +995,11 @@ function handleRequest(req, res) {
 // before SHE-162 it ended the process, so one GET from any page stopped
 // every agent.
 const server = createServer((req, res) => {
-  try {
-    handleRequest(req, res);
-  } catch (err) {
+  handleRequest(req, res).catch((err) => {
     console.error(`[ai-chat] ${req.method} ${req.url} threw:`, err);
     if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain" });
     res.end("Internal error");
-  }
+  });
 });
 
 // --- WebSocket Servers ---
@@ -943,11 +1008,19 @@ const chatWSS = new WebSocketServer({ noServer: true });
 const terminalWSS = new WebSocketServer({ noServer: true });
 const shellWSS = new WebSocketServer({ noServer: true });
 
-server.on("upgrade", (req, socket, head) => {
+server.on("upgrade", async (req, socket, head) => {
   const refused = refuseCrossSite(req, PORT, { upgrade: true });
   if (refused) {
     console.warn(`[ai-chat] refused WebSocket ${req.url}: ${refused}`);
     socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    return;
+  }
+  // A dead socket while the gate asks the control plane must not crash us.
+  socket.on("error", () => {});
+  const signed = await ownerGate.check(req);
+  if (!signed.ok) {
+    console.warn(`[ai-chat] refused WebSocket ${req.url.split("?")[0]}: ${signed.status === 503 ? "the control plane did not answer" : "no valid sign-in"}`);
+    socket.end(`HTTP/1.1 ${signed.status === 503 ? "503 Service Unavailable" : "401 Unauthorized"}\r\nConnection: close\r\n\r\n`);
     return;
   }
   let url;
@@ -1147,9 +1220,18 @@ chatWSS.on("connection", (ws, req) => {
       // --- Chat messages ---
       case "send": {
         const slot = msg.slot ?? 0;
+        // The page keeps a message until the box confirms it, and resends it
+        // on every reconnect (SHE-233): a copy already taken is confirmed again,
+        // never given to the agent twice.
+        const id = sendId(msg.id);
+        if (id && alreadyTaken(id)) {
+          console.log(`[ai-chat] send ${id} for slot ${slot} already taken; confirmed again`);
+          ws.send(JSON.stringify({ type: "send_ack", id, slot }));
+          break;
+        }
         // Echo the content back on refusal — a message typed into a tab that
         // was just closed elsewhere must never be silently lost.
-        if (!requireSlot(slot, "send", { content: msg.content })) break;
+        if (!requireSlot(slot, "send", { content: msg.content, ...(id ? { id } : {}) })) break;
         markSlotUsed(slot);
         let content = msg.content;
 
@@ -1162,6 +1244,12 @@ chatWSS.on("connection", (ws, req) => {
           historyContent = prefix + textParts.join(" ");
         }
         addUserMessage(slot, historyContent);
+        if (id) {
+          markTaken(id);
+          ws.send(JSON.stringify({ type: "send_ack", id, slot }));
+        } else {
+          console.warn(`[ai-chat] send for slot ${slot} without an id: the page cannot know it arrived`);
+        }
 
         // Expand @file references
         if (typeof content === "string") {
@@ -1173,6 +1261,12 @@ chatWSS.on("connection", (ws, req) => {
             }
             return block;
           });
+        }
+
+        const ai = aiAvailability();
+        if (msg.from === "phone" && ai.phoneReplies) {
+          content = withPhoneNote(content, { voice: ai.tts });
+          console.log(`[ai-chat] send for slot ${slot}: from a phone, short reply asked${ai.tts ? ", voice note offered" : ""}`);
         }
 
         if (msg.compactFirst) { await compactThenSend(slot, content); break; }
@@ -1384,20 +1478,20 @@ chatWSS.on("connection", (ws, req) => {
         if (!requireSlot(slot, "move_slot")) break;
         const abs = resolve(String(msg.cwd || ""));
         if (abs !== HOME && !abs.startsWith(HOME + "/")) {
-          ws.send(JSON.stringify({ type: "error", slot, message: "Directory must be under home" }));
+          ws.send(JSON.stringify({ type: "error", kind: "move", slot, message: "Directory must be under home" }));
           break;
         }
         if (WORKSPACE_LOCK && clampToWorkspaceLock(abs) !== abs) {
-          ws.send(JSON.stringify({ type: "error", slot, message: `This workspace is locked to ${WORKSPACE_LOCK}` }));
+          ws.send(JSON.stringify({ type: "error", kind: "move", slot, message: `This workspace is locked to ${WORKSPACE_LOCK}` }));
           break;
         }
         if (!existsSync(abs)) {
-          ws.send(JSON.stringify({ type: "error", slot, message: "Directory not found" }));
+          ws.send(JSON.stringify({ type: "error", kind: "move", slot, message: "Directory not found" }));
           break;
         }
         const moved = await moveSlot(slot, abs);
         if (moved.error) {
-          ws.send(JSON.stringify({ type: "error", slot, message: moved.error }));
+          ws.send(JSON.stringify({ type: "error", kind: "move", slot, message: moved.error }));
           break;
         }
         ensureProject(abs);
@@ -1533,6 +1627,7 @@ chatWSS.on("connection", (ws, req) => {
           config.model = msg.model;
         }
         if (msg.cwd) { config.cwd = msg.cwd; ensureProject(resolve(msg.cwd)); }
+        if (msg.private === true) config.private = true;
         const allocated = allocateSlotId(hint, (id) => delegationBroker.isBrokerSlot(id));
         createSlot(allocated, config);
         ws.send(JSON.stringify({ type: "tab_created", nonce: msg.nonce ?? null, requested: hint ?? null, slot: allocated }));
@@ -1596,8 +1691,8 @@ chatWSS.on("connection", (ws, req) => {
 
       case "merge_slot": {
         // Merge tab `slot` into tab `into` (SHE-128): `into` gets the whole
-        // conversation of `slot` and continues its work; `slot` closes. On
-        // error both tabs are untouched.
+        // conversation of `slot` and continues its work; `slot` closes unless
+        // the owner kept it (SHE-240). On error both tabs are untouched.
         const source = msg.slot;
         const target = msg.into;
         if (!requireSlot(source, "merge_slot") || !requireSlot(target, "merge_slot")) break;
@@ -1605,13 +1700,16 @@ chatWSS.on("connection", (ws, req) => {
           ws.send(JSON.stringify({ type: "error", slot: source, message: "Delegated-task tabs can't be merged." }));
           break;
         }
-        const result = await mergeSlot(source, target);
+        const result = await mergeSlot(source, target, { keep: msg.keep === true });
         if (result.error) {
           ws.send(JSON.stringify({ type: "error", slot: msg.replySlot ?? source, message: result.error }));
           break;
         }
-        broadcast({ type: "tab_closed", slot: source, mergedInto: target });
-        console.log(`[ai-chat] Merged tab ${source} into ${target}`);
+        // A kept source (SHE-240) stays open; the client that asked follows to
+        // the target either way.
+        if (!result.kept) broadcast({ type: "tab_closed", slot: source, mergedInto: target });
+        ws.send(JSON.stringify({ type: "slot_merged", slot: source, into: target, kept: result.kept }));
+        console.log(`[ai-chat] Merged tab ${source} into ${target}${result.kept ? " (kept open)" : ""}`);
         break;
       }
 
@@ -1637,6 +1735,19 @@ chatWSS.on("connection", (ws, req) => {
           broadcast({ type: "tab_closed", slot });
           console.log(`[ai-chat] Closed tab ${slot}`);
         }
+        break;
+      }
+
+      case "destroy_tab": {
+        // A private chat, and everything saved of it (SHE-244).
+        const slot = msg.slot;
+        destroyPrivateTab(slot).then((result) => {
+          if (result.error) { ws.send(JSON.stringify({ type: "error", slot, message: result.error })); return; }
+          if (result.failed.length) {
+            ws.send(JSON.stringify({ type: "error", slot: null, message:
+              `The private chat is closed, but ${result.failed.length} of its files could not be deleted. The cockpit's log names them.` }));
+          }
+        });
         break;
       }
 
@@ -1725,14 +1836,39 @@ function shutdown() {
   // A tab created/closed inside the 300 ms save debounce must survive the
   // restart — flush before exiting so clients never need to resurrect tabs.
   flushTabs();
+  releaseState(TABS_FILE);
   stopAllAgents();
   TerminalBridge.kill();
   server.close();
-  process.exit(0);
+  // A backup browser bills while it runs: stop them, but never wait long.
+  Promise.race([browserBackups.offAll(), new Promise((r) => setTimeout(r, 5000))])
+    .finally(() => process.exit(0));
 }
 
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
+
+// --- Private chats (SHE-244) ---
+/** Destroy one private chat; a fresh chat takes its place if it was the last. */
+async function destroyPrivateTab(slot) {
+  const result = await destroyPrivateSlot(slot).catch((err) => {
+    console.error(`[ai-chat] Destroying private chat ${slot} FAILED: ${err.stack || err.message}`);
+    return { error: `Couldn't destroy the chat: ${err.message}` };
+  });
+  if (result.error) return result;
+  broadcast({ type: "tab_closed", slot, destroyed: true });
+  if (!listSlots().some((s) => !delegationBroker.isBrokerSlot(s.id))) createSlot(allocateSlotId(0), {});
+  broadcast(buildStatus());
+  return result;
+}
+
+const PRIVATE_SWEEP_MS = 10 * 60 * 1000;
+setInterval(() => {
+  for (const slot of idlePrivateSlots()) {
+    console.log(`[ai-chat] Private chat ${slot} unused for a day: destroying it`);
+    destroyPrivateTab(slot);
+  }
+}, PRIVATE_SWEEP_MS).unref();
 
 // --- Heartbeat: detect dead browser connections ---
 const heartbeatInterval = setInterval(() => {

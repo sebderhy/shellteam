@@ -17,32 +17,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from api.main import app
-from api.routers.proxy import _get_client_ip
-
-
-# --- H1: in-box trust from the validated transport peer, not a raw header ---------
-
-def _req(client_host, xff=None):
-    headers = {}
-    if xff:
-        headers["x-forwarded-for"] = xff
-    return SimpleNamespace(
-        client=SimpleNamespace(host=client_host) if client_host else None,
-        headers=headers,
-    )
-
-
-class TestClientIpFromPeer:
-    def test_uses_transport_peer_not_header(self):
-        # A spoofed X-Forwarded-For: 127.0.0.1 must NOT become the reported client
-        # IP — only the validated peer counts (uvicorn --forwarded-allow-ips).
-        assert _get_client_ip(_req("203.0.113.9", xff="127.0.0.1")) == "203.0.113.9"
-
-    def test_loopback_peer_reported(self):
-        assert _get_client_ip(_req("127.0.0.1")) == "127.0.0.1"
-
-    def test_no_client_is_none(self):
-        assert _get_client_ip(_req(None)) is None
+# H1 (in-box trust read from the transport peer, not a raw header) is gone with
+# the trust itself: no address is trusted any more (SHE-226,
+# tests/test_she226_shared_machine.py).
 
 
 # --- M3 / L5: report publishing confined to reports/** + public/**, no dotfiles ---
@@ -161,7 +138,7 @@ class TestPublicBindGuard:
 
     def test_public_bind_without_token_refuses_to_boot(self, monkeypatch):
         m = self._reload_main(monkeypatch, "box.example.com", "")
-        with pytest.raises(RuntimeError, match="public bind"):
+        with pytest.raises(RuntimeError, match="reachable from other machines"):
             with TestClient(m.app):
                 pass
         # Restore the hermetic module state for the rest of the session.

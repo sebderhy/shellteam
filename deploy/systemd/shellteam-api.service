@@ -16,16 +16,21 @@ WorkingDirectory=@REPO@
 # still yields a valid --port. EnvironmentFile settings override Environment=,
 # so an explicit API_PORT in .env always wins.
 Environment=API_PORT=8000
+# Loopback unless .env says otherwise (install.sh --lan-host: a private network
+# reaches this box directly, by name).
+Environment=API_HOST=127.0.0.1
 EnvironmentFile=@REPO@/.env
 # systemd --user gives services a bare PATH (/usr/bin:/bin) that omits
 # ~/.local/bin — where `uv` lives. The API shells out (the org ship gate runs
 # git/uv/docker and the project's deploy script), so it needs the same enriched
 # PATH the cockpit unit gets. @AGENT_PATH@ = ~/.local/bin + node dir + installer PATH.
 Environment=PATH=@AGENT_PATH@
+# The file server's socket (see shellteam-nginx.service).
+Environment=SHELLTEAM_FILES_SOCKET=%t/shellteam/files.sock
 # --no-server-header: uvicorn's transport-level "server: uvicorn" banner is
 # added below the ASGI app, so middleware can't mask it — only this flag can
 # (SECURITY.md's stack-banner claim depends on it).
-ExecStart=@UV@ run uvicorn api.main:app --host 127.0.0.1 --port ${API_PORT} --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header
+ExecStart=@UV@ run uvicorn api.main:app --host ${API_HOST} --port ${API_PORT} --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header
 Restart=on-failure
 RestartSec=3
 # A planned stop (restart, deploy) delivers SIGTERM; the `uv run` wrapper exits

@@ -64,7 +64,10 @@ describe("includedModelsByFamily", () => {
     // The demo box's .env named gpt-6-sol-max when GPT-6.1 Sol replaced it: a
     // plain drop would have left visitors with no model on the box's key.
     process.env.INCLUDED_MODELS = "gpt-6-sol-max";
-    assert.deepEqual(includedModelsByFamily(), { codex: ["gpt-6.1-sol-max"] });
+    assert.deepEqual(includedModelsByFamily(), { codex: ["gpt-6.2-sol-max"] });
+    // SHE-220: and when GPT-6.2 Sol replaced GPT-6.1 Sol, the demo named gpt-6.1-sol-max.
+    process.env.INCLUDED_MODELS = "gpt-6.1-sol-max";
+    assert.deepEqual(includedModelsByFamily(), { codex: ["gpt-6.2-sol-max"] });
   });
 });
 
@@ -96,9 +99,9 @@ describe("modelPermitted", () => {
     process.env.OPENAI_API_KEY = "sk-demo";
     process.env.INCLUDED_MODELS = "gpt-6-luna-max";
     assert.deepEqual(modelPermitted("gpt-6-luna-max"), { ok: true });
-    const verdict = modelPermitted("gpt-6.1-sol-max");
+    const verdict = modelPermitted("gpt-6.2-sol-max");
     assert.equal(verdict.ok, false);
-    assert.match(verdict.reason, /gpt-6.1-sol-max is not included/);
+    assert.match(verdict.reason, /gpt-6.2-sol-max is not included/);
     assert.match(verdict.reason, /Connect your own plan/);
     // Other families are untouched.
     assert.deepEqual(modelPermitted("claude-opus-5"), { ok: true });

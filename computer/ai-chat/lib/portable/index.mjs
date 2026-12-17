@@ -45,9 +45,11 @@ const CMD_FOR = { claude: "claude", codex: "codex", antigravity: "agy", pi: "pi"
  * @param {string} opts.toFamily
  * @param {string} opts.toModel
  * @param {string} opts.cwd
+ * @param {string} [opts.codexModelProvider] required when toFamily is codex: the
+ *   provider Codex runs with (agent-layer.mjs codexModelProvider; SHE-242)
  * @returns {Promise<{nativeSessionId:string, csfId:string, stats:object}>}
  */
-export async function handoffSession({ fromFamily, fromSessionId, fromModel, toFamily, toModel, cwd }) {
+export async function handoffSession({ fromFamily, fromSessionId, fromModel, toFamily, toModel, cwd, codexModelProvider }) {
   const t0 = Date.now();
   // Probe both CLIs concurrently, off the critical path — never serialize two
   // blocking version checks on the shared event loop (freezes all slots).
@@ -56,7 +58,7 @@ export async function handoffSession({ fromFamily, fromSessionId, fromModel, toF
     probeVersion(CMD_FOR[toFamily]),
   ]);
 
-  const { csf, stats } = importSession({
+  const { csf, stats, recoveredFrom } = importSession({
     sessionId: fromSessionId,
     family: fromFamily,
     model: fromModel,
@@ -69,7 +71,10 @@ export async function handoffSession({ fromFamily, fromSessionId, fromModel, toF
   // (a cross-family artifact: a Gemini id inside a Claude JSONL).
   const exportOpts = { model: toModel };
   if (toFamily === "claude") exportOpts.cliVersion = targetVersion || "portable-sessions";
-  if (toFamily === "codex") exportOpts.cliVersion = (targetVersion && targetVersion.match(/\d+\.\d+\.\d+/)?.[0]) || "0.142.4";
+  if (toFamily === "codex") {
+    exportOpts.cliVersion = (targetVersion && targetVersion.match(/\d+\.\d+\.\d+/)?.[0]) || "0.142.4";
+    exportOpts.modelProvider = codexModelProvider;
+  }
 
   const result = await exportSession(toFamily, csf, exportOpts);
 
@@ -87,5 +92,5 @@ export async function handoffSession({ fromFamily, fromSessionId, fromModel, toF
       `[csf=${csf.session.id}, ${sourceVersion || "?"} → ${targetVersion || "?"}]`,
   );
 
-  return { nativeSessionId: result.nativeSessionId, csfId: csf.session.id, csfPath, stats: { ...stats, synthesized: result.synthesized, ms } };
+  return { nativeSessionId: result.nativeSessionId, csfId: csf.session.id, csfPath, recoveredFrom, stats: { ...stats, synthesized: result.synthesized, ms } };
 }

@@ -11,11 +11,11 @@ import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.services.internal_auth import verify_token
 from api.services.ratelimit import RateLimiter
-from api.services import feature_keys, stt, tts
+from api.services import browser_backup, feature_keys, stt, tts
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal/ai", tags=["ai-tools"])
@@ -116,6 +116,9 @@ _tts_limit = RateLimiter(rate=300, period=86400, key="user")
 
 class SpeakRequest(BaseModel):
     text: str
+    # The language the text is in, when the writer said (SHE-239): picks a voice
+    # native to it. A code, never free text: it ends up in an env var name.
+    language: str = Field("", pattern=r"^([a-z]{2})?$")
 
 
 @router.post("/tts", dependencies=[Depends(_verify_token), Depends(_tts_limit)])
@@ -128,12 +131,39 @@ async def text_to_speech(req: SpeakRequest):
     employees means adding a token for it, never widening this one.
     """
     try:
-        audio = await tts.synthesize(req.text)
+        audio = await tts.synthesize(req.text, req.language)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return Response(content=audio, media_type="audio/mpeg")
+
+
+# --- The backup browser (SHE-232) ---
+# The cockpit asks for a Browser Use browser when an agent is refused by a
+# site; the key stays here. Master in-box token only, like /tts.
+
+
+@router.post("/browser-backup", dependencies=[Depends(_verify_token)])
+async def start_browser_backup():
+    try:
+        return await browser_backup.start()
+    except browser_backup.NotConfigured as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except browser_backup.Refused as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/browser-backup/{browser_id}/stop", dependencies=[Depends(_verify_token)])
+async def stop_browser_backup(browser_id: str):
+    try:
+        return await browser_backup.stop(browser_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Not a browser id")
+    except browser_backup.NotConfigured as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except browser_backup.Refused as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 # --- Fireworks proxy (the Pi family) ---

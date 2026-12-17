@@ -166,7 +166,8 @@ export async function handleTranscribe(req, res) {
 // --- Spoken-reply Proxy ---
 
 /**
- * POST /speak {text} -> audio/mpeg. The client sends the agent's reply as it
+ * POST /speak {text, language?} -> audio/mpeg. `language` (two letters) picks a
+ * voice native to it (SHE-239). The client sends the agent's reply as it
  * was written; the markdown is stripped to speakable prose HERE so every
  * caller gets the same treatment and no client can spend synthesis quota on a
  * page of YAML.
@@ -203,7 +204,7 @@ export async function handleSpeak(req, res) {
     const resp = await fetch(`${INTERNAL_API_BASE}/internal/ai/tts`, {
       method: "POST",
       headers: { ...authHeaders, "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, ...(/^[a-z]{2}$/.test(payload?.language) ? { language: payload.language } : {}) }),
     });
     if (!resp.ok) {
       const body = await resp.text();

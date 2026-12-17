@@ -238,7 +238,7 @@ class TestProxyForwarding:
     @respx.mock
     async def test_forwards_get_request(self):
         """GET request should be proxied to the container."""
-        respx.get("http://172.20.0.5:80/public/index.html").mock(
+        respx.get("http://file-server/public/index.html").mock(
             return_value=httpx.Response(200, text="<h1>Hello</h1>", headers={"content-type": "text/html"})
         )
 
@@ -263,7 +263,7 @@ class TestProxyForwarding:
     @respx.mock
     async def test_forwards_post_with_body(self):
         """POST request body should be forwarded."""
-        route = respx.post("http://172.20.0.5:80/public/api/data").mock(
+        route = respx.post("http://file-server/public/api/data").mock(
             return_value=httpx.Response(201, json={"ok": True})
         )
 
@@ -287,7 +287,7 @@ class TestProxyForwarding:
     @respx.mock
     async def test_forwards_query_string(self):
         """Query string should be appended to proxied URL."""
-        respx.get("http://172.20.0.5:80/public/search?q=hello&page=2").mock(
+        respx.get("http://file-server/public/search?q=hello&page=2").mock(
             return_value=httpx.Response(200, text="results")
         )
 
@@ -316,12 +316,11 @@ class TestProxyForwarding:
         )
 
         request = MagicMock()
-        # Simulate self-access: the VALIDATED transport peer (request.client.host,
-        # from uvicorn) matches the container IP → in-box trust, cookie auth
-        # bypassed. A raw X-Forwarded-For no longer grants this (H1).
+        from api.config import OWNER_ID
+        from tests._owner_session import session_token
         request.headers = {"host": "alice-3000.localhost"}
-        request.client = SimpleNamespace(host="172.20.0.5")
-        request.cookies = {}
+        request.client = SimpleNamespace(host="203.0.113.9")
+        request.cookies = {"shellteam_token": session_token()}
         request.method = "GET"
         request.url = MagicMock()
         request.url.query = ""
@@ -330,7 +329,7 @@ class TestProxyForwarding:
         with patch(
             "api.routers.proxy.resolve_username_owner",
             new_callable=AsyncMock,
-            return_value=("172.20.0.5", "owner-1"),
+            return_value=("172.20.0.5", OWNER_ID),
         ):
             resp = await proxy_subdomain(request, "")
 
@@ -341,7 +340,7 @@ class TestProxyForwarding:
     @respx.mock
     async def test_strips_hop_by_hop_headers(self):
         """Response should not include hop-by-hop or content-encoding headers."""
-        respx.get("http://172.20.0.5:80/public/page").mock(
+        respx.get("http://file-server/public/page").mock(
             return_value=httpx.Response(
                 200,
                 text="ok",
@@ -377,7 +376,7 @@ class TestProxyForwarding:
     @respx.mock
     async def test_removes_host_from_forwarded_headers(self):
         """Host header should not be forwarded to container."""
-        route = respx.get("http://172.20.0.5:80/public/page").mock(
+        route = respx.get("http://file-server/public/page").mock(
             return_value=httpx.Response(200, text="ok")
         )
 
@@ -407,7 +406,7 @@ class TestProxyForwarding:
     @respx.mock
     async def test_upstream_error_forwarded(self):
         """Upstream 500 errors should be forwarded to client."""
-        respx.get("http://172.20.0.5:80/public/page").mock(
+        respx.get("http://file-server/public/page").mock(
             return_value=httpx.Response(500, text="Internal Server Error")
         )
 
@@ -607,7 +606,7 @@ class TestProxyAuthGate:
     @respx.mock
     async def test_private_path_correct_owner_proxies(self):
         """Valid JWT + matching sub → proxied successfully."""
-        respx.get("http://172.20.0.5:80/secret/file.txt").mock(
+        respx.get("http://file-server/secret/file.txt").mock(
             return_value=httpx.Response(200, text="secret content")
         )
         request = _make_request("alice.localhost", cookies={"shellteam_token": "valid"})
@@ -667,26 +666,6 @@ class TestProxyAuthGate:
         assert resp.status_code == 403
 
     @pytest.mark.asyncio
-    @respx.mock
-    async def test_self_access_bypass_matches_ip(self):
-        """Validated peer (request.client.host) = container IP → proxied without cookie."""
-        respx.get("http://172.20.0.5:80/app/data").mock(
-            return_value=httpx.Response(200, text="ok")
-        )
-        request = _make_request(
-            "alice.localhost",
-            cookies={},
-            client_ip="172.20.0.5",
-        )
-        with patch(
-            "api.routers.proxy.resolve_username_owner",
-            new_callable=AsyncMock,
-            return_value=("172.20.0.5", "owner-1"),
-        ):
-            resp = await proxy_subdomain(request, "app/data")
-        assert resp.status_code == 200
-
-    @pytest.mark.asyncio
     async def test_self_access_bypass_different_ip_requires_auth(self):
         """X-Forwarded-For != container IP, no cookie → 401."""
         request = _make_request(
@@ -718,7 +697,7 @@ class TestProxyAuthGate:
     @respx.mock
     async def test_published_path_skips_ownership_check(self):
         """A published path uses resolve_username_owner but skips the auth check."""
-        respx.get("http://172.20.0.5:80/public/index.html").mock(
+        respx.get("http://file-server/public/index.html").mock(
             return_value=httpx.Response(200, text="public page")
         )
         request = _make_request("alice.localhost", cookies={})
@@ -902,48 +881,6 @@ class TestWebSocketProxyAuth:
 
         close = next(m for m in sent if m.get("type") == "websocket.close")
         assert close["code"] == 1013
-
-    @pytest.mark.asyncio
-    async def test_ws_self_access_bypass(self):
-        """Validated peer = container IP → no close (proceeds to connect upstream).
-
-        We mock websockets.connect to raise immediately, proving auth was passed.
-        """
-        scope = _ws_scope(
-            "alice.localhost",
-            path="/terminal",
-            cookies={},
-            client_ip="172.20.0.5",
-        )
-        sent = []
-
-        async def receive():
-            return {"type": "websocket.connect"}
-
-        async def send(msg):
-            sent.append(msg)
-
-        with (
-            patch(
-                "api.routers.proxy.resolve_username_owner",
-                new_callable=AsyncMock,
-                return_value=("172.20.0.5", "owner-1"),
-            ),
-            patch(
-                "api.routers.proxy.websockets.connect",
-                side_effect=ConnectionRefusedError("no upstream"),
-            ),
-        ):
-            await proxy_websocket(scope, receive, send)
-
-        # If auth had failed, we'd see code 1008. Instead, the WS was accepted
-        # (websocket.accept sent) and then the upstream connection failed.
-        close_msgs = [m for m in sent if m.get("type") == "websocket.close"]
-        accept_msgs = [m for m in sent if m.get("type") == "websocket.accept"]
-        assert accept_msgs, "WebSocket should have been accepted (auth passed)"
-        # No 1008 close
-        for m in close_msgs:
-            assert m.get("code") != 1008
 
     @pytest.mark.asyncio
     async def test_ws_cockpit_from_external_browser_passes_auth(self):
@@ -1243,7 +1180,7 @@ class TestFileBrowserIsolation:
     @respx.mock
     async def test_files_correct_owner_proxies(self):
         """/_files/ with matching owner JWT → proxied successfully."""
-        respx.get("http://172.20.0.5:80/_files/").mock(
+        respx.get("http://file-server/_files/").mock(
             return_value=httpx.Response(200, text="<html>FileBrowser</html>")
         )
         request = _make_request("alice.localhost", cookies={"shellteam_token": "valid"})
@@ -1689,7 +1626,7 @@ class TestMainHostFileServing:
     exercised, not a mock.
     """
 
-    FILE_ORIGIN = "http://127.0.0.1:80"  # FILE_PORT defaults to 80 in tests
+    FILE_ORIGIN = "http://file-server"  # FILE_PORT defaults to 80 in tests
 
     def _request(self, headers=None, cookies=None, query_params=None, method="GET"):
         request = MagicMock()
@@ -1827,7 +1764,7 @@ class TestMainHostFileServing:
     @respx.mock
     async def test_master_cookie_can_write(self):
         """Editor saves (main-origin iframe) ride the host-only master cookie."""
-        respx.post(f"{self.FILE_ORIGIN}/_api/save").mock(return_value=httpx.Response(200))
+        respx.post("http://127.0.0.1:3456/_api/save").mock(return_value=httpx.Response(200))
         from tests._owner_session import session_token
         request = self._request(cookies={"shellteam_token": session_token()}, method="POST")
         resp = await proxy_subdomain(request, "_api/save")
@@ -1937,7 +1874,7 @@ class TestShareFooter:
     ~/public hosting (docs/decisions/20260715-share-footer.md).
     """
 
-    FILE_ORIGIN = "http://127.0.0.1:80"
+    FILE_ORIGIN = "http://file-server"
     HTML = "<html><head></head><body><h1>Q3 report</h1></body></html>"
 
     _request = TestMainHostFileServing._request  # same main-host request shape
@@ -2029,7 +1966,7 @@ class TestShareFooter:
     @respx.mock
     async def test_legacy_subdomain_published_report_gets_footer(self):
         """The pre-main-domain form (<owner>.APP_DOMAIN/reports/…) badges too."""
-        self._mock_file("reports/q3.html", origin="http://172.20.0.5:80")
+        self._mock_file("reports/q3.html", origin="http://file-server")
         request = self._request(headers={"host": "alice.localhost"})
         with patch(
             "api.routers.proxy.resolve_username_owner",

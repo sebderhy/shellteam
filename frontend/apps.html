@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- First, before any style: the theme (SHE-217). -->
+    <script src="/static/theme.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Apps — ShellTeam</title>
@@ -10,7 +12,7 @@
         html, body { margin: 0; min-height: 100%; background: var(--surface-0);
             color: var(--text-primary); font-family: var(--font-sans); }
         body { padding: 28px 32px 48px; }
-        a { color: var(--brand); text-decoration: none; }
+        a { color: var(--brand-text); text-decoration: none; }
         a:hover { text-decoration: underline; }
         button { font-family: inherit; }
         .wrap { max-width: 880px; margin: 0 auto; }
@@ -100,7 +102,7 @@
         /* ── Ask-an-agent callout ───────────────────────────────────────── */
         .agent { display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; border-radius: var(--radius-lg);
             border: 1px solid var(--border); background: linear-gradient(120deg, var(--surface-1), var(--surface-0)); }
-        .agent svg { width: 20px; height: 20px; flex: none; color: var(--brand); margin-top: 2px; }
+        .agent svg { width: 20px; height: 20px; flex: none; color: var(--brand-text); margin-top: 2px; }
         .agent p { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.55; }
         .agent b { color: var(--text-primary); font-weight: var(--weight-semibold); }
         .agent kbd { font-family: var(--font-mono); font-size: var(--text-xs); background: var(--surface-2);

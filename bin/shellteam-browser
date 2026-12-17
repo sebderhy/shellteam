@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""shellteam-browser: an agent asks the owner for their turn in the browser.
+"""shellteam-browser: an agent and the box's browser.
 
   shellteam-browser ask "Sign in to Fnac, then tell me it is done."
+  shellteam-browser backup on
+  shellteam-browser backup off
 
-Use it when a page needs something that is the owner's: a sign-in, a one-time
-code, a bot check, card details, a personal choice. The owner sees "Needs you"
-on this chat with your sentence and a button to take the browser. Then END
-YOUR TURN: you get a message when they hand the browser back.
+ask: when a page needs something that is the owner's (a sign-in, a one-time
+code, a bot check, card details, a personal choice). The owner sees "Needs
+you" on this chat with your sentence and a button to take the browser. Then
+END YOUR TURN: you get a message when they hand the browser back.
+
+backup on: when a site refuses this computer's browser ("Access Denied", a
+block page, a check that never passes), switch THIS chat to the backup browser
+(a Browser Use cloud browser), if the owner set one up. You are signed in to
+nothing there: use it for public pages, never to sign in. backup off when you
+are done with that site. Without a backup browser it says so; then use ask.
 
 It works from an agent started in the cockpit (the chat is found from the
 process tree, so there is nothing to pass). It talks to the cockpit's browser
@@ -22,16 +30,13 @@ import urllib.request
 GATE = f"http://127.0.0.1:{os.environ.get('BROWSER_GATE_PORT', '3878')}"
 
 
-def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] != "ask" or not argv[1].strip():
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
+def _post(path: str, body: dict, timeout: float) -> int:
     req = urllib.request.Request(
-        f"{GATE}/ask", data=json.dumps({"what": argv[1].strip()}).encode(),
+        f"{GATE}{path}", data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"}, method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             print(json.load(resp)["next"])
             return 0
     except urllib.error.HTTPError as e:
@@ -40,6 +45,16 @@ def main(argv: list[str]) -> int:
         print(f"shellteam-browser: the cockpit's browser gate is not answering on {GATE} ({e.reason}). "
               "Tell the owner in the chat what you need instead.", file=sys.stderr)
     return 1
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "ask" and argv[1].strip():
+        return _post("/ask", {"what": argv[1].strip()}, timeout=10)
+    if len(argv) == 2 and argv[0] == "backup" and argv[1] in ("on", "off"):
+        # Starting a cloud browser takes a few seconds.
+        return _post("/backup", {"on": argv[1] == "on"}, timeout=60)
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

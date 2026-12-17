@@ -42,6 +42,7 @@ from api.config import HOME_DIR
 from api.dependencies import get_current_user, require_trusted_origin
 from api.routers.computers import COCKPIT_PORT
 from api.services.auth import mirror_upload_cred, token_is_owner, verify_mirror_cred
+from api.services.internal_auth import cockpit_headers
 from api.services.ratelimit import note_auth_failure
 
 log = logging.getLogger(__name__)
@@ -112,7 +113,7 @@ async def _kickoff_migration(path: str) -> bool:
                 # Custom header (not CORS-safelisted) — the cockpit refuses this
                 # endpoint without it, so a page in the owner's browser cannot
                 # start an agent by POSTing here. See lib/internal-auth.mjs.
-                headers={"X-Shellteam-Internal": os.environ.get("SHELLTEAM_AI_TOKEN", "")},
+                headers=cockpit_headers(),
             )
             resp.raise_for_status()
             slot = resp.json().get("slot")

@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- First, before any style: the theme (SHE-217). -->
+    <script src="/static/theme.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Knowledge — ShellTeam</title>
@@ -22,8 +24,8 @@
         button:hover { background: var(--surface-3, #2a3344); }
         button.primary { background: var(--brand); border-color: transparent; color: var(--surface-0); }
         button:disabled { opacity: .5; cursor: default; }
-        button.link { border: none; background: none; color: var(--brand); padding: 4px 0; }
-        a { color: var(--brand); }
+        button.link { border: none; background: none; color: var(--brand-text); padding: 4px 0; }
+        a { color: var(--brand-text); }
         select { font: inherit; font-size: var(--text-sm); background: var(--surface-2); color: var(--text-primary);
             border: 1px solid var(--border); border-radius: var(--radius-md); padding: 5px 8px;
             max-width: 100%; min-width: 0; flex: 1; }
@@ -74,7 +76,7 @@
         .records .page { padding: 4px 14px 12px; background: var(--surface-1); }
         .records .page ul { margin: 0; padding-left: 18px; }
         .records .page li { font-size: var(--text-sm); line-height: 1.5; margin: 3px 0; overflow-wrap: anywhere; }
-        .records .page li::marker { color: var(--brand); }
+        .records .page li::marker { color: var(--brand-text); }
         h2.sub { margin-top: 22px; }
 
         /* What a chat was told: the launch text, block by block. */
@@ -90,7 +92,7 @@
             color: var(--text-tertiary); margin: 10px 0 2px; }
         .block ul { margin: 0; padding-left: 18px; }
         .block li { font-size: var(--text-sm); line-height: 1.5; margin: 3px 0; overflow-wrap: anywhere; }
-        .block li::marker { color: var(--brand); }
+        .block li::marker { color: var(--brand-text); }
         .block p { margin: 4px 0; font-size: var(--text-sm); line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
         .when { color: var(--text-tertiary); font-size: var(--text-xs); margin-left: 6px; white-space: nowrap; }
         code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px;

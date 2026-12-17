@@ -23,9 +23,9 @@ test("known models pass through untouched (by id and by cli form)", () => {
   assert.equal(resolveModelId("claude-sonnet-5-5"), "claude-sonnet-5-5");
   // the current default is itself a known model
   assert.equal(resolveModelId(DEFAULT_CLAUDE_MODEL), DEFAULT_CLAUDE_MODEL);
-  // cli-form id (catalog id is gpt-6.1-sol-max) is still a known model
-  assert.equal(isKnownModel("gpt-6.1-sol"), true);
-  assert.equal(resolveModelId("gpt-6.1-sol"), "gpt-6.1-sol");
+  // cli-form id (catalog id is gpt-6.2-sol-max) is still a known model
+  assert.equal(isKnownModel("gpt-6.2-sol"), true);
+  assert.equal(resolveModelId("gpt-6.2-sol"), "gpt-6.2-sol");
 });
 
 test("a retired model moves to the model that replaced it, not the family flagship", () => {
@@ -33,9 +33,22 @@ test("a retired model moves to the model that replaced it, not the family flagsh
   // stays fast-tier. GPT-6 Sol -> GPT-6.1 Sol at the SAME effort.
   assert.equal(isKnownModel("claude-sonnet-5"), false);
   assert.equal(resolveModelId("claude-sonnet-5"), "claude-sonnet-5-5");
-  assert.equal(resolveModelId("gpt-6-sol-ultra"), "gpt-6.1-sol-ultra");
-  assert.equal(resolveModelId("gpt-6-sol-max"), "gpt-6.1-sol-max");
-  assert.equal(resolveModelId("gpt-6-sol"), "gpt-6.1-sol-max", "cli-form id of a retired model");
+  assert.equal(resolveModelId("gpt-6-sol-ultra"), "gpt-6.2-sol-ultra");
+  assert.equal(resolveModelId("gpt-6-sol-max"), "gpt-6.2-sol-max");
+  assert.equal(resolveModelId("gpt-6-sol"), "gpt-6.2-sol-max", "cli-form id of a retired model");
+  // GPT-6.1 Sol -> GPT-6.2 Sol and GPT-6 Astra -> GPT-6.2 Astra (SHE-220), same effort.
+  assert.equal(isKnownModel("gpt-6.1-sol-max"), false);
+  assert.equal(resolveModelId("gpt-6.1-sol-ultra"), "gpt-6.2-sol-ultra");
+  assert.equal(resolveModelId("gpt-6.1-sol-max"), "gpt-6.2-sol-max");
+  assert.equal(resolveModelId("gpt-6.1-sol"), "gpt-6.2-sol-max", "cli-form id of a retired model");
+  assert.equal(resolveModelId("gpt-6-astra-max"), "gpt-6.3-astra-max");
+  assert.equal(resolveModelId("gpt-6-astra"), "gpt-6.3-astra-max");
+  // GPT-6.2 Astra -> GPT-6.3 Astra (SHE-241), same effort; a chain of successors
+  // lands on the newest.
+  assert.equal(isKnownModel("gpt-6.2-astra-max"), false);
+  assert.equal(isKnownModel("gpt-6.3-astra-max"), true);
+  assert.equal(resolveModelId("gpt-6.2-astra-max"), "gpt-6.3-astra-max");
+  assert.equal(resolveModelId("gpt-6.2-astra"), "gpt-6.3-astra-max", "cli-form id of a retired model");
   // Haiku 4.5 -> Haiku 5.5 (SHE-127): a cheap-tier tab stays cheap-tier.
   assert.equal(isKnownModel("claude-haiku-4-5-20251001"), false);
   assert.equal(resolveModelId("claude-haiku-4-5-20251001"), "claude-haiku-5-5");

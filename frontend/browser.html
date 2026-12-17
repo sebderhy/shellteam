@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- First, before any style: the theme (SHE-217). -->
+    <script src="/static/theme.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
@@ -15,24 +17,24 @@
         html,body{height:100%;margin:0;overflow:hidden;background:var(--surface-0);}
         #panel-browser{display:flex;flex-direction:column;height:100vh;height:100dvh;}
         #browser-toolbar{display:flex;align-items:center;gap:4px;padding:4px 8px;
-            background:#111;border-bottom:1px solid rgba(255,255,255,0.08);}
-        #browser-url{flex:1 1 12rem;min-width:7rem;padding:4px 10px;background:#1e1e1e;
-            border:1px solid #555;border-radius:5px;color:#e0e0e0;font-family:var(--font-mono);
+            background:var(--surface-0);border-bottom:1px solid var(--border);}
+        #browser-url{flex:1 1 12rem;min-width:7rem;padding:4px 10px;background:var(--surface-2);
+            border:1px solid var(--border-hover);border-radius:5px;color:var(--text-primary);font-family:var(--font-mono);
             font-size:0.8rem;outline:none;}
         .browser-zoom-controls{display:flex;align-items:center;gap:2px;margin-left:4px;
-            border-left:1px solid #555;padding-left:6px;flex-shrink:0;}
+            border-left:1px solid var(--border-hover);padding-left:6px;flex-shrink:0;}
         #browser-url:focus{border-color:var(--brand);}
         .tkey{padding:6px 12px;font-size:var(--text-xs,0.75rem);font-family:var(--font-mono);font-weight:600;
             background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border);
             border-radius:var(--radius-sm,6px);cursor:pointer;min-height:36px;white-space:nowrap;user-select:none;}
         .tkey:active{background:var(--surface-3);color:var(--text-primary);}
         .browser-tab{display:flex;align-items:center;min-width:0;max-width:180px;
-            background:transparent;border:0;border-bottom:2px solid transparent;color:#a3a3a3;}
-        .browser-tab.active{background:#1e1e1e;border-bottom-color:#f59e0b;color:#e0e0e0;}
+            background:transparent;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);}
+        .browser-tab.active{background:var(--surface-2);border-bottom-color:#f59e0b;color:var(--text-primary);}
         .browser-tab-select{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
             padding:4px 6px 4px 10px;border:0;background:transparent;color:inherit;font:inherit;
             cursor:pointer;}
-        .browser-tab-close{padding:4px 7px;border:0;background:transparent;color:#a3a3a3;
+        .browser-tab-close{padding:4px 7px;border:0;background:transparent;color:var(--text-secondary);
             font-size:0.9rem;line-height:1;cursor:pointer;}
         .browser-tab-close:hover{color:var(--text-primary);}
         .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
@@ -54,6 +56,8 @@
         @keyframes control-nudge{50%{background:rgba(245,158,11,0.22);}}
         @media(prefers-reduced-motion:reduce){#browser-control.nudge{animation:none;}}
         body.watching #browser-canvas{cursor:not-allowed !important;}
+        /* The backup browser (SHE-232): its live view has its own controls. */
+        body.on-backup #browser-toolbar,body.on-backup #browser-tab-bar,body.on-backup #browser-status{display:none !important;}
         @media(max-width:520px){
             #browser-control{flex-wrap:wrap;}
             #browser-control-btn{min-height:44px;flex:1 0 100%;}
@@ -78,15 +82,22 @@
                     <input id="browser-url" type="url" placeholder="URL…" aria-label="Browser address">
                     <div class="browser-zoom-controls" role="group" aria-label="Zoom controls">
                         <button class="tkey" type="button" id="browser-zoom-out" style="min-height:28px;padding:4px 8px;font-size:0.85rem;" title="Zoom out (Ctrl+-)" aria-label="Zoom out">&#8722;</button>
-                        <span id="browser-zoom-level" style="color:#888;font-size:0.7rem;min-width:36px;text-align:center;user-select:none;">Fit</span>
+                        <span id="browser-zoom-level" style="color:var(--text-tertiary);font-size:0.7rem;min-width:36px;text-align:center;user-select:none;">Fit</span>
                         <button class="tkey" type="button" id="browser-zoom-in" style="min-height:28px;padding:4px 8px;font-size:0.85rem;" title="Zoom in (Ctrl++)" aria-label="Zoom in">+</button>
                         <button class="tkey" type="button" id="browser-zoom-reset" style="min-height:28px;padding:4px 8px;font-size:0.75rem;" title="Reset zoom" aria-label="Fit page to window">Fit</button>
                     </div>
                 </div>
-                <div id="browser-tab-bar" role="tablist" aria-label="Browser tabs" style="display:flex;align-items:center;gap:0;background:var(--surface-0);border-bottom:1px solid rgba(255,255,255,0.08);overflow-x:auto;min-height:32px;padding:0 4px;"></div>
-                <div id="browser-canvas-container" role="tabpanel" aria-label="Active browser page" tabindex="0" style="flex:1;position:relative;background:#1e1e1e;display:flex;align-items:center;justify-content:center;overflow:auto;">
+                <div id="browser-tab-bar" role="tablist" aria-label="Browser tabs" style="display:flex;align-items:center;gap:0;background:var(--surface-0);border-bottom:1px solid var(--border);overflow-x:auto;min-height:32px;padding:0 4px;"></div>
+                <div id="browser-canvas-container" role="tabpanel" aria-label="Active browser page" tabindex="0" style="flex:1;position:relative;background:var(--surface-2);display:flex;align-items:center;justify-content:center;overflow:auto;">
                     <canvas id="browser-canvas" style="height:100%;width:auto;cursor:default;"></canvas>
-                    <div id="browser-status" style="position:absolute;color:#888;font-size:0.9rem;pointer-events:none;">Connecting to browser...</div>
+                    <!-- The backup browser's live view (SHE-232): shown instead of this
+                         computer's browser while the chat browsing is on it. The shield
+                         keeps the owner's clicks off it until they take control. -->
+                    <iframe id="backup-view" title="Backup browser (Browser Use)" hidden
+                        sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"
+                        style="position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;"></iframe>
+                    <div id="backup-shield" hidden style="position:absolute;inset:0;cursor:not-allowed;"></div>
+                    <div id="browser-status" style="position:absolute;color:var(--text-tertiary);font-size:0.9rem;pointer-events:none;">Connecting to browser...</div>
                 </div>
     </main>
     <script>
@@ -105,6 +116,9 @@
             const btn = document.getElementById('browser-control-btn');
             const channel = new BroadcastChannel('shellteam-browser');
             let state = null;   // null = no cockpit told us: nothing is gated
+            const backupView = document.getElementById('backup-view');
+            const backupShield = document.getElementById('backup-shield');
+            const BACKUP_ORIGIN = 'https://live.browser-use.com';
             const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
             function render() {
                 bar.hidden = !state;
@@ -118,10 +132,21 @@
                     : state.holder ? `<b>${esc(state.holder)}</b> is browsing. You are watching.`
                     : 'You are watching. Take control to click and type.';
                 btn.textContent = mine ? 'Hand back' : 'Take control';
+                // The backup browser: its own live view, same rules.
+                // Only Browser Use's own live view is ever framed here.
+                const b = String(state.backup || '');
+                const live = (b.startsWith(BACKUP_ORIGIN + '/') || b.startsWith(BACKUP_ORIGIN + '?')) ? b : null;
+                if (live && backupView.dataset.src !== live) { backupView.src = live; backupView.dataset.src = live; }
+                if (!live && backupView.dataset.src) { backupView.removeAttribute('src'); delete backupView.dataset.src; }
+                backupView.hidden = !live;
+                backupShield.hidden = !live || mine;
+                document.body.classList.toggle('on-backup', !!live);
+                if (live && !mine && state.holder) text.innerHTML = `<b>${esc(state.holder)}</b> is browsing in the backup browser (Browser Use). You are watching.`;
+                backupShield.onclick = () => { bar.classList.remove('nudge'); void bar.offsetWidth; bar.classList.add('nudge'); };
             }
             channel.onmessage = (e) => {
                 if (e.data?.kind !== 'state') return;
-                state = { control: e.data.control, holder: e.data.holder || '', ask: e.data.ask || null };
+                state = { control: e.data.control, holder: e.data.holder || '', ask: e.data.ask || null, backup: e.data.backup || null };
                 render();
             };
             btn.addEventListener('click', () => channel.postMessage({ kind: 'control', take: state?.control !== 'owner' }));

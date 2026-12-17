@@ -66,7 +66,8 @@ test("another box under the same parent domain is not this box's report", () => 
 });
 
 test("a request that throws answers 500 instead of ending the process", () => {
-  assert.match(server, /createServer\(\(req, res\) => \{\s*try \{\s*handleRequest\(req, res\);/);
+  // handleRequest is async since SHE-226 (the owner gate), so the net is a catch.
+  assert.match(server, /createServer\(\(req, res\) => \{\s*handleRequest\(req, res\)\.catch\(/);
   // A directory under public/ (GET /vendor) is not a file to read.
   assert.match(server, /!existsSync\(fullPath\) \|\| !statSync\(fullPath\)\.isFile\(\)/);
   // Non-Latin-1 folder names in a header threw.

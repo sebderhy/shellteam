@@ -211,7 +211,9 @@ test("an agent asking for the owner's turn makes its chat read 'Needs you', unti
 
 test("agents are told which chat they are only when the box has a browser", async () => {
   const sm = src("lib/session-manager.mjs");
-  assert.match(sm, /return enabledModules\(\)\.includes\("browser"\) \? \{ SHELLTEAM_CHAT: String\(slotId\) \} : \{\};/,
+  // Pure core adds nothing to an agent's environment; a private chat, which
+  // the owner asks for, adds only its own switches (SHE-244).
+  assert.match(sm, /\.\.\.\(enabledModules\(\)\.includes\("browser"\) \? \{ SHELLTEAM_CHAT: String\(slotId\) \} : \{\}\),\s*\.\.\.\(getSlot\(slotId\)\?\.config\.private \? PRIVATE_ENV : \{\}\),/,
     "pure core adds nothing to an agent's environment");
   assert.match(sm, /env: \{ \.\.\.getCliEnv\(\), \.\.\.chatEnv\(slotId\) \}/);
 });
@@ -228,7 +230,8 @@ test("the server wires take control, hand back and the notice that resumes the a
   assert.match(server, /if \(!enabledModules\(\)\.includes\("browser"\) \|\| browserProxyEnabled\(\)\) return;/);
   // A gate that cannot listen is said loudly: agents cannot browse without it.
   assert.match(server, /BROWSER GATE FAILED to listen/);
-  assert.match(server, /browser: browserGate \? browserGate\.state\(\) : null,/);
+  // Since SHE-232 the state also carries the backup browser's live view.
+  assert.match(server, /browser: browserGate \? browserState\(\) : null,/);
 });
 
 test("the browser opens beside the chat that is browsing, once, and stays closed if the owner closed it", () => {

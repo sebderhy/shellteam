@@ -69,11 +69,11 @@ async def test_file_subdomain_refuses_dotfiles_and_the_cockpit_file_api(home):
 @pytest.mark.asyncio
 @respx.mock
 async def test_file_subdomain_html_and_svg_are_sandboxed(home):
-    respx.get("http://172.20.0.5:80/tmp/evil.html").mock(
+    respx.get("http://file-server/tmp/evil.html").mock(
         return_value=httpx.Response(200, text="<script>x</script>", headers={"content-type": "text/html"}))
-    respx.get("http://172.20.0.5:80/tmp/evil.svg").mock(
+    respx.get("http://file-server/tmp/evil.svg").mock(
         return_value=httpx.Response(200, text="<svg/>", headers={"content-type": "image/svg+xml"}))
-    respx.get("http://172.20.0.5:80/tmp/chart.png").mock(
+    respx.get("http://file-server/tmp/chart.png").mock(
         return_value=httpx.Response(200, content=b"png", headers={"content-type": "image/png"}))
     a, b = _as_owner()
     with a, b:
@@ -87,7 +87,7 @@ async def test_file_subdomain_html_and_svg_are_sandboxed(home):
 def test_main_host_files_alias_html_is_sandboxed(client, auth_header):
     # /_files/x.html served an owner file with the dashboard's real origin.
     with respx.mock(assert_all_called=False) as mock:
-        mock.get(url__regex=r"http://127\.0\.0\.1(:\d+)?/_files/tmp/evil\.html").mock(
+        mock.get("http://file-server/_files/tmp/evil.html").mock(
             return_value=httpx.Response(200, text="<script>x</script>", headers={"content-type": "text/html"}))
         resp = client.get("/_files/tmp/evil.html", headers=auth_header)
     assert resp.status_code == 200

@@ -215,7 +215,7 @@ class TestCspScope:
         import respx
 
         with respx.mock:
-            respx.get("http://127.0.0.1:80/_editor/notes.md").mock(
+            respx.get("http://file-server/_editor/notes.md").mock(
                 return_value=httpx.Response(
                     200, text="<html>editor</html>", headers={"content-type": "text/html"}
                 )

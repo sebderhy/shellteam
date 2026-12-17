@@ -94,7 +94,7 @@ class TestProxyReportGate:
     @respx.mock
     async def test_published_report_is_served_without_auth(self):
         reports._public_reports["owner"] = {"reports/secret.html"}
-        respx.get(f"http://172.20.0.5:{FILE_PORT}/reports/secret.html").mock(
+        respx.get(f"http://file-server/reports/secret.html").mock(
             return_value=httpx.Response(200, text="<h1>report</h1>",
                                         headers={"content-type": "text/html"})
         )

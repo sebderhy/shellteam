@@ -24,12 +24,17 @@ already covers — the edits are unnecessary). Pinned by
 
 ## Tier 1 — ShellTeam's own stuff (namespaced, fully removable)
 
+> **`./install.sh --no-root`** (a machine without sudo) writes only the rows
+> under your home folder: nothing under `/etc`, no system package, no root
+> unit. `./install.sh --no-root --plan` checks the machine and changes nothing.
+
 | What | Where | Removed by |
 |---|---|---|
 | systemd `--user` services | `~/.config/systemd/user/shellteam-{api,ai-chat,nginx}.service` | `uninstall.sh` |
 | Dreaming timer (only with the `dreaming` module) | `~/.config/systemd/user/shellteam-dream.{service,timer}` | `uninstall.sh` (or dropping the module + re-running `install.sh`) |
 | Self-update timer (inert unless `AUTO_UPDATE` is on in `.env`) | `~/.config/systemd/user/shellteam-update.{service,timer}` | `uninstall.sh` |
 | Runtime state (rendered nginx config, etc.) | `~/.local/state/shellteam/` | `uninstall.sh` |
+| The cockpit's state: open chats and their running background tasks, the last model picked, and which machine holds this state when a home folder is shared between machines (`.owner`, SHE-227). The agents' own conversations stay where each CLI keeps them | `~/.claude-chat-tabs.json`, `~/.claude-chat-tabs.json.owner`, `~/.claude-chat-session.json`, `~/.claude-chat-model.txt` | `uninstall.sh --purge` |
 | **Agent launch-layer** (skills, hooks, MCP, persona) | `~/.shellteam/agent-layer/` | `uninstall.sh` |
 | Memory (facts, printed views, bookmarks, its own git history; a box that had the old knowledge files keeps them 30 days at `~/.shellteam/knowledge/`) | `~/.shellteam/memory/` | `uninstall.sh --purge` |
 | Dream run artifacts (audit trail: prompts, deltas, reports) | `~/.shellteam/dream/` | `uninstall.sh --purge` |
@@ -144,6 +149,12 @@ question: the timezone of this machine's address, so the browser's clock
 matches where it browses from (a clock in UTC on a French address is one of
 the things that gets a browser refused). The request carries nothing but the
 address it comes from. If it fails, the machine's own timezone is used.
+
+With a Browser Use key in Settings (the backup browser, SHE-232), the control
+plane calls `api.browser-use.com` to start and stop a cloud browser when an
+agent asks for one, and that browser loads the pages the agent opens there.
+Nothing is sent without the key, and nothing of your box's browser (its
+sign-ins) goes there.
 
 The cockpit counts which of its controls you use, so that its layout can follow
 real use. Those counts never leave the box: the page sends them to the cockpit

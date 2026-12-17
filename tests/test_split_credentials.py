@@ -135,11 +135,18 @@ class TestSessionCookies:
         self.assert_split_cookies(resp)
 
     def test_dashboard_leaves_a_live_session_alone(self, client):
-        """No session churn: a signed-in load does not mint a new session."""
-        client.cookies.set("shellteam_token", session_token())
+        """No session churn: a signed-in load does not mint a new session. It
+        only re-issues the SAME cookie for its full life (SHE-237)."""
+        from api.services import sessions
+
+        token = session_token()
+        before = len(sessions.list_sessions())
+        client.cookies.set("shellteam_token", token)
         resp = client.get("/")
         assert resp.status_code == 200
-        assert "set-cookie" not in {k.lower() for k in resp.headers}
+        assert len(sessions.list_sessions()) == before
+        set_tokens = [c.split(";")[0] for c in resp.headers.get_list("set-cookie") if c.startswith("shellteam_token=s1.")]
+        assert set_tokens == [f"shellteam_token={token}"]
 
     def test_dashboard_sets_no_cookies_unauthenticated(self, client):
         resp = client.get("/")

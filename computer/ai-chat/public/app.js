@@ -127,8 +127,9 @@ let quotaPollTimer = null;
 // --- Session Tabs ---
 // Backstop against runaway tab creation, not a real resource limit — slots are
 // idle unless generating, so parallel work is bounded by the box, not the UI.
-// Raised from an arbitrary 8 after it blocked real use (SHE-61).
-const MAX_SESSION_TABS = 20;
+// Raised from an arbitrary 8 after it blocked real use (SHE-61), then from 20
+// (SHE-224).
+const MAX_SESSION_TABS = 30;
 const sessionSlots = [];
 let activeSlotId = 0;
 
@@ -460,6 +461,7 @@ marked.use({
         // hopeless. Same <pre><code class="language-…"> marked emits, wrapped.
         code({ text, lang }) {
             const language = (lang || '').trim().split(/\s+/)[0];
+            if (language === 'voice-note') return voiceNoteHtml(text, (lang || '').trim().split(/\s+/)[1]);
             const cls = language ? ` class="language-${escHtml(language)}"` : '';
             return '<div class="code-block">'
                 + '<button type="button" class="code-copy" aria-label="Copy code">Copy</button>'
@@ -1972,6 +1974,91 @@ function _resetAliveCheck() {
     }, 10_000);
 }
 
+// =============================================================
+// Outbox (SHE-233): a sent message is kept until the box confirms it.
+// The phone's socket drops many times an hour; a frame written to a closed,
+// opening or silently dead socket used to vanish behind a "sent" bubble.
+// =============================================================
+
+const outbox = Outbox.create({
+    storage: localStorage,
+    // getRandomValues, not randomUUID: a box reached over plain http on a LAN
+    // is not a secure context, and randomUUID is missing there.
+    newId: () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''),
+});
+const sendBubbles = new Map(); // id -> the bubble on screen, while it waits
+const SEND_CONFIRM_MS = 10_000;
+// Whether THIS connection's cockpit answers send_ack: null until its first
+// status says. Never assumed: a page newer than a not-yet-restarted server
+// must not take the missing confirmations for a dead socket (SHE-234).
+S.serverConfirms = null;
+
+function sendKept(frame, display, bubble) {
+    const id = outbox.add(frame, display);
+    if (bubble) { bubble.classList.add('sending'); sendBubbles.set(id, bubble); }
+    pumpOutbox();
+}
+
+// Send what the outbox says is due on this connection. The outbox, not this
+// function, decides how many times a message may go out (Outbox.MAX_TRIES).
+function pumpOutbox() {
+    const ws = S.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        for (const id of sendBubbles.keys()) markUndelivered(id);
+        return;
+    }
+    if (S.serverConfirms === null) return; // the first status will pump
+    const confirms = S.serverConfirms;
+    const { send, stale } = outbox.take(confirms);
+    for (const entry of send) {
+        ws.send(JSON.stringify(entry.frame));
+        if (!confirms) {
+            const bubble = sendBubbles.get(entry.id);
+            if (bubble) { bubble.classList.remove('sending', 'undelivered'); sendBubbles.delete(entry.id); }
+            continue;
+        }
+        // No confirmation in time on a socket that says it is open: it is dead.
+        // Close it; the reconnect sends it again if it still has tries left.
+        setTimeout(() => {
+            if (!outbox.has(entry.id)) return;
+            console.warn(`[outbox] ${entry.id} not confirmed in ${SEND_CONFIRM_MS} ms (try ${entry.tries}); reconnecting`);
+            markUndelivered(entry.id);
+            if (S.ws === ws && ws.readyState === WebSocket.OPEN) ws.close();
+        }, SEND_CONFIRM_MS);
+    }
+    for (const entry of stale) returnToOwner(entry);
+}
+
+function markUndelivered(id) {
+    const bubble = sendBubbles.get(id);
+    if (bubble) bubble.classList.add('undelivered');
+}
+
+function onSendAck(id, { quiet = false } = {}) {
+    const waited = outbox.ack(id);
+    const bubble = sendBubbles.get(id);
+    if (bubble) { bubble.classList.remove('sending', 'undelivered'); sendBubbles.delete(id); }
+    else if (waited && !quiet) showInfoToast('A message kept from before the page reloaded has now reached the box.');
+}
+
+// Too old to send on its own (an order like "deploy" must not land late):
+// back in its chat's message box, for the owner to send again or drop.
+function returnToOwner(entry) {
+    console.warn(`[outbox] ${entry.id} never confirmed and too old to resend; handed back to the owner`);
+    const bubble = sendBubbles.get(entry.id);
+    if (bubble) { bubble.classList.remove('sending'); bubble.classList.add('undelivered', 'given-up'); sendBubbles.delete(entry.id); }
+    const slot = sessionSlots.find(s => s.id === entry.frame.slot);
+    if (slot && entry.frame.slot === activeSlotId && E.input && !E.input.value.trim()) {
+        E.input.value = entry.display;
+        E.input.dispatchEvent(new Event('input'));
+    } else if (slot && !slot.draft) {
+        slot.draft = entry.display;
+    }
+    showError(slot
+        ? 'A message never reached the box. It is back in its message box: send it again if it still applies.'
+        : `A message never reached the box, and its chat is closed: "${entry.display.slice(0, 200)}"`);
+}
+
 function connect() {
     S.ws = new WebSocket(wsUrl);
 
@@ -1981,6 +2068,7 @@ function connect() {
         S.reconnectDelay = 1000;
         setStatus('idle', 'Connected');
         _resetAliveCheck();
+        S.serverConfirms = null; // this connection's cockpit says in its first status
         S.ws.send(JSON.stringify({ type: 'list_workspaces' }));
         // Reconnect deliberately does NOT replay local tabs as create_tab
         // commands. The server owns which tabs exist; the first status snapshot
@@ -2004,6 +2092,7 @@ function connect() {
     };
 
     S.ws.onclose = (event) => {
+        S.serverConfirms = null;
         if (_aliveCheckTimer) { clearInterval(_aliveCheckTimer); _aliveCheckTimer = null; }
         setStatus('disconnected', 'Disconnected');
         if (event.code === 1008) {
@@ -2044,7 +2133,8 @@ const GLOBAL_TYPES = new Set([
 
 function handleMessage(msg) {
     const msgSlot = msg.slot ?? 0;
-    window.Projects?.note(msg, msgSlot);
+    // A move's error is shown in its dialog, not in whatever chat is on screen.
+    if (window.Projects?.note(msg, msgSlot) === true && msg.kind === 'move') return;
 
     // The server allocated the canonical id for a fresh create (SHE-52). When
     // another device won the raced id, the ack renames our optimistic local
@@ -2060,7 +2150,10 @@ function handleMessage(msg) {
     // The server refused a command because this slot no longer exists (closed
     // on another device): drop the ghost tab; a refused `send` echoes the
     // content back so the typed message lands in the composer, never the void.
+    if (msg.type === 'send_ack') { onSendAck(msg.id); return; }
+
     if (msg.type === 'slot_gone') {
+        if (msg.id) onSendAck(msg.id, { quiet: true });
         const i = sessionSlots.findIndex(s => s.id === msg.slot);
         if (i !== -1 && sessionSlots.length > 1) {
             const wasActive = activeSlotId === msg.slot;
@@ -2251,6 +2344,11 @@ function handleMessage(msg) {
     // Global messages
     if (msg.type === 'status') {
         handleStatusMessage(msg);
+        if (S.serverConfirms === null) {
+            S.serverConfirms = msg.confirmsSends === true;
+            if (!S.serverConfirms) console.warn('[outbox] this cockpit does not confirm messages (older server): each is sent once');
+            pumpOutbox();
+        }
         return;
     }
 
@@ -2312,12 +2410,24 @@ function handleMessage(msg) {
             $('agy-oauth-code-btn').disabled = false;
             $('agy-oauth-code-btn').textContent = 'Connect';
             break;
+        case 'slot_merged':
+            // A kept merge (SHE-240) closes nothing: follow to the target here.
+            // A closing one was already followed on tab_closed.
+            if (msg.into === _mergeInto) {
+                _mergeInto = null;
+                if (sessionSlots.some(s => s.id === msg.into)) { switchSessionTab(msg.into); renderChats(); }
+            }
+            break;
         case 'tab_closed': {
             const idx = sessionSlots.findIndex(s => s.id === msg.slot);
             const followMerge = msg.mergedInto != null && msg.mergedInto === _mergeInto;
             if (followMerge) _mergeInto = null;
+            if (msg.destroyed) showInfoToast('Private chat destroyed');
             if (idx >= 0) {
                 sessionSlots.splice(idx, 1);
+                // The last chat was destroyed: the server's next status brings
+                // the fresh one that replaces it (SHE-244).
+                if (!sessionSlots.length) { activeSlotId = -1; break; }
                 if (followMerge && sessionSlots.some(s => s.id === msg.mergedInto)) {
                     if (msg.slot === activeSlotId) activeSlotId = -1;
                     switchSessionTab(msg.mergedInto);
@@ -2525,6 +2635,7 @@ function handleStatusMessage(msg) {
         }
 
         _slotsSyncedThisConnection = true;
+        window.Projects?.slotsSynced?.();
         if (restoreId !== null && restoreId !== activeSlotId && sessionSlots.some(s => s.id === restoreId)) {
             activeSlotId = -1;
             switchSessionTab(restoreId);
@@ -2622,9 +2733,11 @@ function accumulateForSlot(slotId, msg) {
 /** Replay accumulated messages when switching to a background slot. */
 function replayPendingMessages(messages) {
     for (const msg of messages) {
-        // Skip streaming deltas — superseded by text_done
-        if (msg.type === 'text_delta') continue;
+        // Reply text from while this chat was in the background: added to the
+        // bubble being written (SHE-235), drawn once below or by text_done.
+        if (msg.type === 'text_delta') { Chat.absorbDelta(msg.text || ''); continue; }
         if (msg.type === 'streaming_catchup') continue;
+        if (msg.type !== 'text_done') Chat.renderStream();
 
         if (msg.type === 'history') {
             Chat.replayHistory(msg.messages || []);
@@ -2644,6 +2757,7 @@ function replayPendingMessages(messages) {
         // All other protocol messages → Chat.handle()
         Chat.handle(msg);
     }
+    Chat.renderStream();
 }
 
 // --- Input ---
@@ -2662,6 +2776,11 @@ function handleSend({ compactFirst = false } = {}) {
     if (!text && S.pendingImages.length === 0 && !hasFiles && !hasQuotes) return;
     if (S.pendingFiles.some(f => f.uploading)) {
         showError('Files still uploading...');
+        return;
+    }
+    const notUploaded = S.pendingFiles.find(f => f.failed);
+    if (notUploaded) {
+        showError(`${notUploaded.name} did not upload. Tap it to try again, or remove it.`);
         return;
     }
 
@@ -2708,7 +2827,7 @@ function handleSend({ compactFirst = false } = {}) {
         content = text;
     }
 
-    Chat.addUserMessage(displayText, imageUrls);
+    const bubble = Chat.addUserMessage(displayText, imageUrls);
     compactFirst = compactFirst && canCompactSend();
     if (compactFirst) Chat.handleCompactStarted();
     updateSlotLabel(activeSlotId, displayText);
@@ -2719,8 +2838,11 @@ function handleSend({ compactFirst = false } = {}) {
     const activeSlot = sessionSlots.find(s => s.id === activeSlotId);
     Use.count('message.sent');
     if (activeSlot) { activeSlot.pendingSend = true; activeSlot.pendingSendOn = _connectCount; renderChats(); }
-    // Use "send" type (new protocol) instead of "user"
-    S.ws?.send(JSON.stringify({ type: 'send', content, slot: activeSlotId, ...(compactFirst ? { compactFirst: true } : {}) }));
+    // Through the outbox: kept until the box confirms it (SHE-233).
+    sendKept({ type: 'send', content, slot: activeSlotId, ...(compactFirst ? { compactFirst: true } : {}),
+        // The server decides what a phone means (SHE-238); an older one ignores it.
+        // A reply already asked to be read out loud has its own instructions.
+        ...(isPhone() && !speakThisTurn ? { from: 'phone' } : {}) }, displayText, bubble);
 
     S.pendingImages = [];
     S.pendingFiles = [];
@@ -2843,6 +2965,45 @@ E.messages?.addEventListener('click', async (e) => {
     btn.textContent = ok ? 'Copied' : 'Copy failed';
     btn.classList.toggle('copied', ok);
     setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1500);
+});
+
+// A voice note an agent wrote for a phone (SHE-238). The audio is made when the
+// owner taps, never before: an unplayed note costs nothing. The script is the
+// text under "Read it", so it is searchable and readable on any screen.
+function voiceNoteHtml(script, language) {
+    const lang = /^[a-z]{2}$/i.test(language || '') ? language.toLowerCase() : '';
+    return `<div class="voice-note"${lang ? ` data-lang="${lang}"` : ''}><div class="reply-audio">`
+        + (S.ttsAvailable === false ? '<span>Voice note</span>'
+            : '<button type="button" class="voice-note-play">Play voice note</button>')
+        + '</div><details><summary>Read it</summary>'
+        + `<p class="voice-note-text">${escHtml(script)}</p></details></div>`;
+}
+
+E.messages?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.voice-note-play');
+    if (!btn || !E.messages.contains(btn)) return;
+    const note = btn.closest('.voice-note');
+    if (Chat.currentTextEl?.contains(note)) return; // still being written
+    note.querySelector('.reply-audio-error')?.remove();
+    btn.disabled = true;
+    btn.textContent = 'Preparing…';
+    Chat.stopSpeaking();
+    try {
+        const speech = await Chat.fetchSpeech(note.querySelector('.voice-note-text').textContent, note.dataset.lang);
+        if (!speech) throw new Error('Nothing to play in this note');
+        Chat.currentAudio = speech.audio;
+        btn.replaceWith(speech.audio);
+        if (speech.truncated) speech.audio.after(Chat.truncatedNote());
+        speech.audio.play().catch((err) => console.warn('[chat] play refused:', err.message));
+    } catch (err) {
+        console.error('[chat] voice note failed:', err);
+        btn.disabled = false;
+        btn.textContent = 'Try again';
+        const why = document.createElement('span');
+        why.className = 'reply-audio-error';
+        why.textContent = err.message || 'Speech failed';
+        btn.after(why);
+    }
 });
 
 async function copyToClipboard(text) {
@@ -2979,34 +3140,43 @@ function addFile(file) {
     } else {
         if (file.size > App.MAX_FILE_SIZE) { showError('File too large (max 200MB)'); return; }
         if (S.pendingFiles.length >= App.MAX_FILES) { showError(`Max ${App.MAX_FILES} files`); return; }
-        const entry = { name: file.name, path: null, uploading: true };
+        const entry = { name: file.name, path: null, uploading: true, file };
         S.pendingFiles.push(entry);
-        updateAttachmentPreviews();
-        fetch('/upload', {
-            method: 'POST',
-            headers: { 'X-File-Name': file.name },
-            body: file,
-        }).then(r => r.json()).then(data => {
-            if (data.ok) {
-                entry.path = data.path;
-                entry.uploading = false;
-            } else {
-                showError(`Upload failed: ${data.error}`);
-                S.pendingFiles = S.pendingFiles.filter(f => f !== entry);
-            }
-            updateAttachmentPreviews();
-        }).catch(() => {
-            showError('Upload failed');
-            S.pendingFiles = S.pendingFiles.filter(f => f !== entry);
-            updateAttachmentPreviews();
-        });
+        uploadPendingFile(entry);
     }
+}
+
+// SHE-236: a file that did not upload stays in the message box, marked, and a
+// tap sends it again. Dropping it lost a shared recording: the share is
+// cleared from the phone once handed over, so nothing else still had it.
+function uploadPendingFile(entry) {
+    entry.uploading = true;
+    entry.failed = false;
+    updateAttachmentPreviews();
+    fetch('/upload', {
+        method: 'POST',
+        headers: { 'X-File-Name': entry.name },
+        body: entry.file,
+    }).then(r => r.json().catch(() => ({ error: `the box answered ${r.status}` }))).then(data => {
+        if (!data.ok) throw new Error(data.error || 'no answer');
+        entry.path = data.path;
+        entry.uploading = false;
+        entry.file = null;
+        updateAttachmentPreviews();
+    }).catch(err => {
+        console.error(`[upload] ${entry.name} did not upload:`, err);
+        entry.uploading = false;
+        entry.failed = true;
+        showError(`${entry.name} did not upload (${err.message}). Tap it to try again.`);
+        updateAttachmentPreviews();
+    });
 }
 
 function updateAttachmentPreviews() {
     const container = document.getElementById('imagePreviews');
     if (S.pendingImages.length === 0 && S.pendingFiles.length === 0) {
         container.classList.add('hidden');
+        container.innerHTML = '';
         return;
     }
     container.classList.remove('hidden');
@@ -3026,9 +3196,10 @@ function updateAttachmentPreviews() {
     });
     S.pendingFiles.forEach((f, i) => {
         const chip = document.createElement('div');
-        chip.className = 'file-thumb' + (f.uploading ? ' uploading' : '');
+        chip.className = 'file-thumb' + (f.uploading ? ' uploading' : '') + (f.failed ? ' failed' : '');
         const span = document.createElement('span');
-        span.textContent = f.uploading ? `${f.name}...` : f.name;
+        span.textContent = f.uploading ? `${f.name}...` : f.failed ? `Tap to retry: ${f.name}` : f.name;
+        if (f.failed) span.onclick = () => uploadPendingFile(f);
         const btn = document.createElement('button');
         btn.className = 'image-remove';
         btn.textContent = '\u00d7';
@@ -3320,6 +3491,26 @@ async function transcribeAndFill(blob) {
     }
 }
 
+// --- Share to ShellTeam (SHE-222) ---
+// Shared from a phone (projects.js asked which chat; it is on screen now): the
+// files are attached to the message, for the owner to add a word and send.
+
+function isAudioFile(f) { return /^audio\//.test(f.type || '') || /\.(opus|ogg|m4a|mp3|wav|aac|amr)$/i.test(f.name || ''); }
+
+function addToComposer(text) {
+    E.input.value = E.input.value.trim() ? `${E.input.value.trimEnd()}\n\n${text}` : text;
+    E.input.dispatchEvent(new Event('input'));
+}
+
+async function attachShared({ files = [], text = '' }) {
+    // Attached only (SHE-236): a recording is not written out here. That sent
+    // the whole file a second time from the phone, and a long one failed. The
+    // agent writes it out itself when it needs to.
+    for (const f of files) addFile(f);
+    if (text) addToComposer(text);
+    if (!matchMedia('(max-width: 720px)').matches) E.input.focus();
+}
+
 // --- Session Browser ---
 const sessionPicker = document.getElementById('sessionPicker');
 const sessionBackdrop = document.getElementById('sessionBackdrop');
@@ -3548,6 +3739,7 @@ function syncReadState(local, serverSlot) {
     local.turnStartedAt = serverSlot.turnStartedAt || 0;
     local.asking = !!serverSlot.asking;
     local.needsOwner = serverSlot.needsOwner || '';
+    local.private = !!serverSlot.private;
     local.waitingOn = serverSlot.waitingOn || 0;
     local.waitingSince = serverSlot.waitingSince || 0;
     local.answeredAt = serverSlot.answeredAt || 0;
@@ -3666,6 +3858,7 @@ function addSessionTab(where) {
     const id = nextSlotId++;
     const newSlot = makeSlot(id);
     if (typeof where?.cwd === 'string') newSlot.config.cwd = where.cwd;
+    if (where?.private) { newSlot.config.private = true; newSlot.private = true; }
     // Un-acked until a server snapshot includes it — the reconnect reconcile
     // re-creates (never drops) such tabs. `fresh` marks a genuinely new tab;
     // the server refuses non-fresh creates of unknown ids (SHE-78). The id is
@@ -3710,7 +3903,7 @@ function forkTab(sourceId) {
 
 // Merge tab `sourceId` into tab `targetId` (SHE-128): the target's agent gets
 // the source's whole conversation and carries on both lines of work; the
-// source tab closes. Dragging a tab onto another, or the tab menu, lands here.
+// source tab closes unless the owner keeps it (SHE-240). Dragging a tab onto another, or the tab menu, lands here.
 let _mergeInto = null;   // the tab to show once our merge lands
 function mergeTabs(sourceId, targetId) {
     const source = sessionSlots.find(s => s.id === sourceId);
@@ -3728,9 +3921,10 @@ function mergeTabs(sourceId, targetId) {
     }
     const from = slotDisplayLabel(source);
     const into = slotDisplayLabel(target);
-    if (!confirm(`Merge “${from}” into “${into}”?\n\n“${into}” gets the whole conversation of “${from}” and carries on its work. “${from}” closes (you can reopen it from Resume).`)) return;
-    _mergeInto = targetId;
-    S.ws?.send(JSON.stringify({ type: 'merge_slot', slot: sourceId, into: targetId, replySlot: activeSlotId }));
+    Projects.openMergeDialog(from, into, (keep) => {
+        _mergeInto = targetId;
+        S.ws?.send(JSON.stringify({ type: 'merge_slot', slot: sourceId, into: targetId, keep, replySlot: activeSlotId }));
+    });
 }
 
 function switchSessionTab(id) {
@@ -3740,6 +3934,7 @@ function switchSessionTab(id) {
 
     const current = sessionSlots.find(s => s.id === activeSlotId);
     if (current) {
+        current.streamingText = Chat.markStreamForSnapshot();
         current.domSnapshot = E.messages.innerHTML;
         current.sessionId = S.sessionId;
         current.isGenerating = S.isGenerating;
@@ -3772,6 +3967,8 @@ function switchSessionTab(id) {
     if (target.domSnapshot !== null) {
         E.messages.innerHTML = target.domSnapshot;
         target.domSnapshot = null;
+        Chat.resumeStream(target.streamingText);
+        target.streamingText = '';
     }
     // Restore this tab's pending quote+comment pairs (highlights are re-linked to
     // the just-restored markup by data-qid). Must follow the innerHTML restore.
@@ -3797,6 +3994,8 @@ function switchSessionTab(id) {
 }
 
 function closeSessionTab(id) {
+    // A private chat is never just closed: closing it destroys it (SHE-244).
+    if (sessionSlots.find(s => s.id === id)?.private) { window.Projects?.openDestroyDialog(id); return; }
     if (sessionSlots.length <= 1) return;
     const idx = sessionSlots.findIndex(s => s.id === id);
     if (idx < 0) return;
@@ -4052,6 +4251,10 @@ E.input.addEventListener('input', () => {
 // `(pointer: coarse) and (hover: none)` is true for soft-keyboard devices and
 // false for a touchscreen laptop that still has a real mouse + physical keys.
 const softKeyboardQuery = window.matchMedia('(pointer: coarse) and (hover: none)');
+// A phone, not a tablet or a narrow desktop window, either way it is held.
+function isPhone() {
+    return softKeyboardQuery.matches && Math.min(screen.width, screen.height) <= 600;
+}
 function enterSendsMessage(e) {
     return e.key === 'Enter' && !e.shiftKey && !e.isComposing && !softKeyboardQuery.matches;
 }

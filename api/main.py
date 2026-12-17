@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -22,7 +22,7 @@ logging.basicConfig(
     format="%(asctime)s %(name)s %(levelname)s %(message)s",
 )
 
-from api.config import APP_DOMAIN, MAIN_HOSTS, OWNER_ID, OWNER_USERNAME, OWNER_TOKEN, HOME_DIR  # noqa: E402
+from api.config import API_HOST, APP_DOMAIN, MAIN_HOSTS, OWNER_ID, OWNER_USERNAME, OWNER_TOKEN, HOME_DIR, SIBLING_PORT_HOSTS  # noqa: E402
 
 AI_CHAT_PORT = os.environ.get("AI_CHAT_PORT", "3456")
 
@@ -62,6 +62,16 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 _global_limit = RateLimiter(rate=120, period=60)
 
 
+def _reachable_off_machine() -> bool:
+    """A public domain, a bind on a network interface, or a name other
+    machines use for this box (SHE-228): any of them needs an OWNER_TOKEN."""
+    return (
+        APP_DOMAIN not in ("localhost", "127.0.0.1", "::1")
+        or API_HOST not in ("127.0.0.1", "::1", "localhost")
+        or bool(SIBLING_PORT_HOSTS)
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Converge the git-pull upgrade path with install.sh: move state off the old
@@ -78,10 +88,10 @@ async def lifespan(app: FastAPI):
     # findings: make the safe path the only path). Refuse to boot rather than
     # serve wide open. Escape hatch for a deliberately-trusted overlay (e.g. a
     # locked-down tailnet): ALLOW_TOKENLESS_PUBLIC=1.
-    _public_bind = APP_DOMAIN not in ("localhost", "127.0.0.1", "::1")
-    if _public_bind and not OWNER_TOKEN and os.environ.get("ALLOW_TOKENLESS_PUBLIC") != "1":
+    if _reachable_off_machine() and not OWNER_TOKEN and os.environ.get("ALLOW_TOKENLESS_PUBLIC") != "1":
         raise RuntimeError(
-            f"Refusing to start: APP_DOMAIN={APP_DOMAIN!r} is a public bind but OWNER_TOKEN "
+            f"Refusing to start: this box is reachable from other machines (APP_DOMAIN={APP_DOMAIN!r}, "
+            f"API_HOST={API_HOST!r}, SIBLING_PORT_HOSTS={sorted(SIBLING_PORT_HOSTS)}) but OWNER_TOKEN "
             "is empty — every request would be trusted. Set a strong OWNER_TOKEN in .env "
             "(install.sh --remote/--domain does this), or set ALLOW_TOKENLESS_PUBLIC=1 if "
             "this box is only reachable over a trusted private overlay."
@@ -167,11 +177,18 @@ def is_main_host(request: Request) -> bool:
 
 def uses_sibling_ports(host: str) -> bool:
     """True when the cockpit/file services are reached as sibling local ports
-    (localhost or a bare IP — e.g. a Tailscale 100.x address) rather than as
-    owner-subdomains. These hosts have no wildcard DNS, so the dashboard frames
-    the cockpit at ``<host>:<AI_CHAT_PORT>`` — a cross-origin sibling that the
-    CSP and the cockpit-URL resolver must both account for."""
-    return host in ("localhost", "127.0.0.1", "::1") or host.replace(".", "").isdigit()
+    rather than as owner-subdomains: localhost, a bare IP (a Tailscale 100.x
+    address), a name listed in ``SIBLING_PORT_HOSTS``, or any name without a
+    dot (nothing resolves under it). These hosts have no wildcard DNS, so the
+    dashboard frames the cockpit at ``<host>:<AI_CHAT_PORT>`` — a cross-origin
+    sibling that the CSP and the cockpit-URL resolver must both account for."""
+    host = host.lower()
+    return (
+        host in ("localhost", "127.0.0.1", "::1")
+        or host.replace(".", "").isdigit()
+        or host in SIBLING_PORT_HOSTS
+        or "." not in host
+    )
 
 
 class SubdomainProxyMiddleware:
@@ -224,6 +241,9 @@ app.add_middleware(SubdomainProxyMiddleware)
 # under /static/vendor/ (marketing, dashboard) and /vendor/ (chat UI), so
 # cdn.jsdelivr.net and Google Fonts were dropped entirely. Only Tailwind's CDN
 # runtime remains.
+BACKUP_LIVE_ORIGIN = "https://live.browser-use.com"
+
+
 def _csp_for(request: Request) -> str:
     """Build the dashboard CSP for this request's host.
 
@@ -235,6 +255,9 @@ def _csp_for(request: Request) -> str:
     ``frame-src``/``connect-src`` or the browser blocks the Agents tab.
     """
     frame = ["'self'", f"https://*.{APP_DOMAIN}"]
+    # The backup browser's live view (SHE-232), shown in the Browser tab when
+    # the chat browsing is on a Browser Use browser.
+    frame.append(BACKUP_LIVE_ORIGIN)
     connect = ["'self'", f"wss://{APP_DOMAIN}", f"wss://*.{APP_DOMAIN}"]
 
     host = request.url.hostname or ""
@@ -367,6 +390,11 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     # Never leak the server/stack banner (fingerprinting aid) — on any response.
     response.headers["Server"] = "ShellTeam"
+    # The app's manifest is re-checked on every read: a phone that installs the
+    # app right after a release must get the new one (SHE-222: a reinstall took
+    # a copy cached before the share target existed, so no "Share to ShellTeam").
+    if request.url.path == "/static/manifest.webmanifest":
+        response.headers["Cache-Control"] = "no-cache"
     if _wants_dashboard_csp(request):
         response.headers["Content-Security-Policy"] = _csp_for(request)
         # Belt-and-suspenders clickjacking guard for browsers that predate CSP
@@ -599,9 +627,14 @@ if FRONTEND_DIR.exists():
         """
         from fastapi.responses import RedirectResponse
         from api import config
-        from api.services.auth import MASTER_COOKIE, request_is_owner, token_is_owner
+        from api.services.auth import MASTER_COOKIE, request_is_owner, session_cookie_ended, token_is_owner
 
         if not config.VISITOR_REDIRECT_URL or not OWNER_TOKEN:
+            return None
+        # The owner's own browser whose sign-in ended (SHE-237) gets the
+        # sign-in screen, which says so, not the landing page.
+        if session_cookie_ended(request):
+            logging.getLogger(__name__).info("Ended sign-in on %s: serving the sign-in screen", request.url.path)
             return None
         # A pre-SHE-136 master cookie is still "the owner" here: dashboard_page
         # migrates it to a session right after this check.
@@ -617,7 +650,7 @@ if FRONTEND_DIR.exists():
     @app.get("/")
     async def dashboard_page(request: Request):
         from fastapi.responses import RedirectResponse
-        from api.services.auth import MASTER_COOKIE, start_session, token_is_owner
+        from api.services.auth import MASTER_COOKIE, refresh_session_cookies, start_session, token_is_owner
         from api.services.ratelimit import note_auth_failure
 
         # One-time URL redemption (decisions/20260702-split-credentials.md): a
@@ -655,8 +688,27 @@ if FRONTEND_DIR.exists():
                 "Migrated a legacy master-token cookie to a session (rotate OWNER_TOKEN "
                 "if any browser that held it may have been exposed)"
             )
+        elif OWNER_TOKEN:
+            refresh_session_cookies(resp, request)
         return resp
 
+
+    # "Share to ShellTeam" (SHE-222): the service worker that takes a phone's
+    # share. Served at the root so it covers the whole app; it holds nothing
+    # private, and the browser fetches it on its own schedule.
+    @app.get("/sw.js")
+    async def service_worker():
+        return FileResponse(
+            FRONTEND_DIR / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"}
+        )
+
+    # The worker catches every share on the phone. A share reaches the server
+    # only when the worker is not installed yet (the app was never opened since
+    # this release): say so instead of losing it silently.
+    @app.post("/share-target")
+    async def share_without_worker():
+        log.warning("share-target: a share reached the server (no service worker yet); asking to share again")
+        return RedirectResponse("/?share=retry", status_code=303)
 
     @app.get("/terminal")
     async def terminal_page(request: Request):

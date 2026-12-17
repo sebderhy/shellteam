@@ -9,6 +9,7 @@
  *   - File helpers (safe paths, file listing, @file expansion)
  */
 
+import { withoutPhoneNote } from "./phone-note.mjs";
 import {
   existsSync,
   readFileSync,
@@ -422,6 +423,7 @@ function readSessionMeta(filePath) {
       else if (Array.isArray(content)) {
         msgText = content.filter(b => b.type === "text").map(b => b.text).join(" ");
       }
+      msgText = withoutPhoneNote(msgText);
       if (isInternalUserContent(msgText)) continue; // injected envelope, not a real turn
       // A post-compact session file opens with the compaction summary as its
       // first "user" line — garbage as a preview/title (SHE-43/SHE-73); skip
@@ -591,6 +593,7 @@ export function readSessionForReplay(filePath) {
       else if (Array.isArray(content)) {
         msgText = content.filter(b => b.type === "text").map(b => b.text).join(" ");
       }
+      msgText = withoutPhoneNote(msgText);
       if (msgText.startsWith("<command-")) continue;
 
       // Tool results → emit as tool_result protocol messages

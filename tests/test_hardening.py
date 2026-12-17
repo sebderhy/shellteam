@@ -89,7 +89,7 @@ class TestProxyHeaderForwarding:
         """Authorization headers belong to the proxied app and must be preserved."""
         from api.routers.proxy import proxy_subdomain
 
-        route = respx.get("http://172.20.0.5:80/public/page").mock(
+        route = respx.get("http://file-server/public/page").mock(
             return_value=httpx.Response(200, text="ok")
         )
 
@@ -120,7 +120,7 @@ class TestProxyHeaderForwarding:
         """App cookies should survive, but the platform auth cookie should not leak."""
         from api.routers.proxy import proxy_subdomain
 
-        route = respx.get("http://172.20.0.5:80/public/page").mock(
+        route = respx.get("http://file-server/public/page").mock(
             return_value=httpx.Response(200, text="ok")
         )
 
@@ -152,7 +152,7 @@ class TestProxyHeaderForwarding:
         """Content-Type, Accept, User-Agent etc. should still be forwarded."""
         from api.routers.proxy import proxy_subdomain
 
-        route = respx.get("http://172.20.0.5:80/public/page").mock(
+        route = respx.get("http://file-server/public/page").mock(
             return_value=httpx.Response(200, text="ok")
         )
 

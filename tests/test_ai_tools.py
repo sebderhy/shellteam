@@ -213,3 +213,45 @@ def tts_defaults():
     from api.services import tts
 
     return tts.DEFAULT_VOICE, tts.DEFAULT_MODEL
+
+
+class TestVoiceForTheLanguage:
+    """SHE-239: French was read by River, an English voice, with a foreign
+    accent. A note in a language with a native voice gets that voice."""
+
+    def _speak(self, body, **env):
+        route = respx.post(url__regex=ELEVENLABS_TTS_URL_RE).mock(return_value=httpx.Response(200, content=b"mp3"))
+        env = {"ELEVENLABS_API_KEY": "el-key", "SHELLTEAM_TTS_VOICE": "", "SHELLTEAM_TTS_VOICE_FR": "", **env}
+        with patch.dict(os.environ, env, clear=False):
+            with TestClient(app) as client:
+                resp = client.post(TTS_ENDPOINT, json=body, headers=_owner_headers())
+        assert resp.status_code == 200, resp.text
+        return route.calls.last.request
+
+    @respx.mock
+    def test_french_gets_a_native_french_voice(self):
+        from api.services import tts
+
+        sent = self._speak({"text": "Bonjour.", "language": "fr"})
+        assert tts.NATIVE_VOICES["fr"] in str(sent.url)
+        assert tts.DEFAULT_VOICE not in str(sent.url)
+        assert json.loads(sent.content)["language_code"] == "fr"
+
+    @respx.mock
+    def test_the_french_voice_is_the_owners_choice(self):
+        assert "voice-fr" in str(self._speak({"text": "Bonjour.", "language": "fr"}, SHELLTEAM_TTS_VOICE_FR="voice-fr").url)
+
+    @respx.mock
+    def test_no_language_or_no_native_voice_keeps_the_default(self):
+        from api.services import tts
+
+        for body in ({"text": "Hi."}, {"text": "Hi.", "language": "xx"}):
+            sent = self._speak(body)
+            assert tts.DEFAULT_VOICE in str(sent.url)
+        assert "language_code" not in json.loads(self._speak({"text": "Hi."}).content)
+
+    def test_a_language_is_a_code_not_free_text(self):
+        with patch.dict(os.environ, {"ELEVENLABS_API_KEY": "el-key"}, clear=False):
+            with TestClient(app) as client:
+                resp = client.post(TTS_ENDPOINT, json={"text": "x", "language": "../voices"}, headers=_owner_headers())
+        assert resp.status_code == 422

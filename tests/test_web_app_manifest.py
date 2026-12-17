@@ -13,7 +13,9 @@ MANIFEST = ROOT / "frontend" / "static" / "manifest.webmanifest"
 
 def test_dashboard_links_the_manifest():
     html = (ROOT / "frontend" / "dashboard.html").read_text()
-    assert '<link rel="manifest" href="/static/manifest.webmanifest">' in html
+    # Versioned, so a phone re-reads it after each release (SHE-222: a reinstall
+    # used a copy cached before the share target existed).
+    assert '<link rel="manifest" href="/static/manifest.webmanifest?v=__ASSET_VERSION__">' in html
     assert '<meta name="theme-color"' in html
 
 
@@ -34,3 +36,6 @@ def test_manifest_is_served_without_a_login(client):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("application/manifest+json")
     assert json.loads(r.text)["name"] == "ShellTeam"
+    # Never kept on the phone without asking: a changed manifest (a new share
+    # target) must reach an install made right after a release.
+    assert r.headers["cache-control"] == "no-cache"

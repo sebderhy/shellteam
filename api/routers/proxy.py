@@ -24,10 +24,14 @@ from fastapi.responses import FileResponse, HTMLResponse
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from api.config import (
+    AI_CHAT_PORT_NUM,
     API_PORT,
     APP_DOMAIN,
     FILE_PORT,
+    FILE_SERVER_URL,
+    FILES_SOCKET,
     HOME_DIR,
+    LIGHT_PAGE_CSS,
     MAIN_HOSTS,
     OWNER_ID,
     OWNER_TOKEN,
@@ -51,6 +55,7 @@ from api.services.auth import (
 )
 from api.services.runtime import resolve_username_owner, start_computer
 from api.services import activity, app_routes, content_inline, ports, report_review, reports
+from api.services.internal_auth import INTERNAL_HEADER, cockpit_headers
 from api.services.ratelimit import note_unpublished_read
 
 log = logging.getLogger(__name__)
@@ -99,22 +104,18 @@ _HOP_BY_HOP_HEADERS = {
     "host",
 }
 
-def _get_client_ip(request: Request) -> str | None:
-    """The real client IP, from uvicorn's validated transport peer — NOT a raw
-    header.
+def _own_service_headers(port: int) -> dict[str, str]:
+    """What the proxy adds when the target is ShellTeam's own cockpit: the
+    internal secret its gate asks for (SHE-226). An app the owner runs on some
+    other port never receives it."""
+    return cockpit_headers() if port == AI_CHAT_PORT_NUM else {}
 
-    The in-box trust shortcut (auth is skipped when the client IP equals the
-    loopback backend) MUST derive from a value the client cannot forge.
-    ``request.client.host`` is exactly that: with ``--forwarded-allow-ips
-    127.0.0.1`` (the shipped systemd unit) uvicorn rewrites it from
-    ``X-Forwarded-For`` only when the immediate peer is trusted (Caddy on
-    loopback), and ignores an attacker's ``X-Forwarded-For`` on a direct hit to
-    an exposed port. Reading the raw header instead let a spoofed
-    ``X-Forwarded-For: 127.0.0.1`` claim in-box trust the moment the port was
-    ever exposed (a second proxy hop, an XFF-replacing front, or a non-loopback
-    bind) — an unauthenticated compromise one deployment mistake away. The rate
-    limiter already keys on ``request.client.host`` for the same reason."""
-    return request.client.host if request.client else None
+
+def _upstream_url(ip: str, port: int, path: str) -> str:
+    """Where a proxied request goes: the file server's socket, or a local port."""
+    if port == FILE_PORT:
+        return f"{FILE_SERVER_URL}/{path}"
+    return f"http://{ip}:{port}/{path}"
 
 
 def _has_path_traversal(path: str) -> bool:
@@ -147,6 +148,10 @@ def _sanitize_forwarded_headers(request: Request) -> dict[str, str]:
         # proxy must not have it reach the upstream and escalate a read-only files
         # credential toward file-write / RCE (M1). Legit hops re-add their own.
         if lower.startswith("x-forwarded-") or lower in ("x-real-ip", "forwarded"):
+            continue
+        # The cockpit lets through whoever presents the box's internal secret
+        # in this header. Only this proxy may set it (SHE-226).
+        if lower == INTERNAL_HEADER.lower():
             continue
         if lower == "cookie":
             forwarded = _strip_session_cookies(value)
@@ -189,9 +194,10 @@ def _sanitized_ws_upstream_headers(headers_dict: dict) -> dict[str, str]:
     return out
 
 
-_PAGE_STYLE = (
-    "background:#0a0a0a;color:#888;display:flex;align-items:center;"
-    "justify-content:center;height:100vh;font-family:sans-serif"
+_PAGE_CSS = (
+    "body{background:#0a0a0a;color:#888;display:flex;align-items:center;"
+    "justify-content:center;height:100vh;margin:0;font-family:sans-serif}"
+    "h2{color:#f5f5f5}a.go{color:#f59e0b;text-decoration:underline}"
 )
 
 
@@ -201,13 +207,14 @@ def _styled_error(title: str, message: str, status_code: int = 503) -> Response:
     return Response(
         status_code=status_code,
         content=(
-            f"<html><head><title>{title}</title></head>"
-            f"<body style='{_PAGE_STYLE}'>"
+            f"<html><head><title>{title}</title>"
+            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<style>{_PAGE_CSS}{LIGHT_PAGE_CSS}</style></head><body>"
             f"<div style='text-align:center;max-width:460px;padding:0 20px'>"
-            f"<h2 style='color:#f5f5f5'>{title}</h2>"
+            f"<h2>{title}</h2>"
             f"<p>{message}</p>"
             f"<p style='margin-top:1.5em'>"
-            f"<a href='{cockpit_url}' style='color:#f59e0b;text-decoration:underline'>Go to cockpit</a>"
+            f"<a class='go' href='{cockpit_url}'>Go to cockpit</a>"
             f"</p></div></body></html>"
         ),
         media_type="text/html",
@@ -235,14 +242,14 @@ def _starting_response(username: str) -> Response:
             f".spinner {{ display:inline-block;width:24px;height:24px;"
             f"border:3px solid #333;border-top-color:#f59e0b;border-radius:50%;"
             f"animation:spin .8s linear infinite }}"
-            f"</style></head>"
-            f"<body style='{_PAGE_STYLE}'>"
+            f"{_PAGE_CSS}{LIGHT_PAGE_CSS}"
+            f"</style></head><body>"
             f"<div style='text-align:center;max-width:460px;padding:0 20px'>"
             f"<div class='spinner' style='margin:0 auto 1em'></div>"
-            f"<h2 style='color:#f5f5f5'>Starting {safe}'s computer…</h2>"
+            f"<h2>Starting {safe}'s computer…</h2>"
             f"<p>This page will refresh automatically.</p>"
             f"<p style='margin-top:1.5em'>"
-            f"<a href='{cockpit_url}' style='color:#f59e0b;text-decoration:underline'>Go to cockpit</a>"
+            f"<a class='go' href='{cockpit_url}'>Go to cockpit</a>"
             f"</p></div></body></html>"
         ),
         media_type="text/html",
@@ -508,7 +515,8 @@ async def _answer_preflight(request: Request, target_url: str) -> Response:
 
 
 async def _forward_http(
-    request: Request, target_url: str, stream: bool = False
+    request: Request, target_url: str, stream: bool = False,
+    own_headers: dict[str, str] | None = None, vouched: bool = False,
 ) -> tuple[Response, bool]:
     """Forward the request to ``target_url`` and build the outbound response.
 
@@ -541,10 +549,21 @@ async def _forward_http(
             target_url += f"?{query}"
     body = await request.body()
     headers = _sanitize_forwarded_headers(request)
+    if vouched:
+        # This proxy checked the browser's Origin and now speaks for the
+        # request itself; the target's own cross-site gate would refuse the
+        # dashboard's Origin.
+        headers = {k: v for k, v in headers.items() if k.lower() != "origin"}
+    headers.update(own_headers or {})
 
     if not stream:
+        # The file server is a unix socket only the owner can open (SHE-226).
+        transport = (
+            httpx.AsyncHTTPTransport(uds=FILES_SOCKET)
+            if target_url.startswith(FILE_SERVER_URL + "/") else None
+        )
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=30.0, transport=transport) as client:
                 resp = await client.request(
                     method=request.method,
                     url=target_url,
@@ -905,7 +924,18 @@ async def serve_owner_file(request: Request, path: str) -> Response:
     # filename with a literal `#`/`?` would otherwise be split as a fragment/query
     # and 404. Keep `/` as separators. httpx tolerates spaces but not these.
     forward_path = quote(path, safe="/")
-    response, reached = await _forward_http(request, f"http://127.0.0.1:{FILE_PORT}/{forward_path}")
+    if p.startswith("_api/"):
+        # The editor's file API lives in the cockpit. It accepts these calls
+        # only from the control plane (the internal secret) and only when they
+        # came through this owner-only path (the marker): the cockpit's own
+        # origin, which renders untrusted model output, never gets it.
+        response, reached = await _forward_http(
+            request, f"http://127.0.0.1:{AI_CHAT_PORT_NUM}/{forward_path}",
+            own_headers={**cockpit_headers(), "X-Forwarded-By": "control-plane"},
+            vouched=True,
+        )
+    else:
+        response, reached = await _forward_http(request, f"{FILE_SERVER_URL}/{forward_path}")
     if reached and response.status_code == 404:
         # Keep the branded 404 instead of nginx's bare one.
         from api.config import NOT_FOUND_HTML
@@ -1049,11 +1079,13 @@ async def proxy_subdomain(request: Request, path: str):
     if (
         not allow and is_app_port and request.method == "OPTIONS"
         and request.headers.get("access-control-request-method")
-        and _get_client_ip(request) != ip
     ):
         return await _answer_preflight(request, f"http://{ip}:{port}/{path}")
 
-    if not allow and _get_client_ip(request) != ip:
+    # No trust by address: a request from the box itself signs in like any
+    # other. The box's own address belongs to every account on the machine
+    # (SHE-226).
+    if not allow:
         decision = _authorize(
             request.cookies.get(MASTER_COOKIE),
             request.cookies.get(FILES_COOKIE),
@@ -1078,7 +1110,8 @@ async def proxy_subdomain(request: Request, path: str):
     # a stream) so the review picker can be appended.
     panel_document = _is_owner_panel_document(request, is_app_port)
     response, reached = await _forward_http(
-        request, f"http://{ip}:{port}/{path}", stream=(port != FILE_PORT and not panel_document)
+        request, _upstream_url(ip, port, path), stream=(port != FILE_PORT and not panel_document),
+        own_headers=_own_service_headers(port),
     )
     if reached and owner_id and port != FILE_PORT:
         ports.record_port_hit(owner_id, port)
@@ -1167,37 +1200,32 @@ async def proxy_websocket(scope, receive, send):
                 return
 
     if not is_public and ip:
-        # In-box trust from the validated transport peer, never a raw header —
-        # same reason as _get_client_ip (a spoofed X-Forwarded-For: 127.0.0.1 must
-        # not grant owner trust on the WS path either). uvicorn populates
-        # scope["client"] from the proxy-validated chain.
-        client = scope.get("client")
-        client_ip = client[0] if client else None
-        if client_ip != ip:
-            cookie_header = headers_dict.get(b"cookie", b"").decode()
-            decision = _authorize(
-                _extract_cookie(cookie_header, MASTER_COOKIE),
-                _extract_cookie(cookie_header, FILES_COOKIE),
-                owner_id,
-                port,
-                WS_METHOD,
-                ws_origin,
-                host,
-            )
-            if decision != AUTH_OK:
-                log.warning("WS proxy: %s for %s:%d", decision, username, port)
-                ws = WebSocket(scope, receive, send)
-                close_msg = {
-                    AUTH_NO_TOKEN: "Authentication required",
-                    AUTH_BAD_TOKEN: "Invalid token",
-                    AUTH_FORBIDDEN: "Access denied",
-                }[decision]
-                # Accept first so the browser receives a real close frame with code 1008.
-                # Closing before accept rejects the upgrade with HTTP 403, which the browser
-                # surfaces as code 1006 — making auth-specific reconnect handling impossible.
-                await ws.accept()
-                await ws.close(1008, close_msg)
-                return
+        # No trust by address here either (SHE-226): a socket opened from the
+        # box itself signs in like any other.
+        cookie_header = headers_dict.get(b"cookie", b"").decode()
+        decision = _authorize(
+            _extract_cookie(cookie_header, MASTER_COOKIE),
+            _extract_cookie(cookie_header, FILES_COOKIE),
+            owner_id,
+            port,
+            WS_METHOD,
+            ws_origin,
+            host,
+        )
+        if decision != AUTH_OK:
+            log.warning("WS proxy: %s for %s:%d", decision, username, port)
+            ws = WebSocket(scope, receive, send)
+            close_msg = {
+                AUTH_NO_TOKEN: "Authentication required",
+                AUTH_BAD_TOKEN: "Invalid token",
+                AUTH_FORBIDDEN: "Access denied",
+            }[decision]
+            # Accept first so the browser receives a real close frame with code 1008.
+            # Closing before accept rejects the upgrade with HTTP 403, which the browser
+            # surfaces as code 1006 — making auth-specific reconnect handling impossible.
+            await ws.accept()
+            await ws.close(1008, close_msg)
+            return
 
     if not ip:
         if owner_id:
@@ -1227,7 +1255,7 @@ async def proxy_websocket(scope, receive, send):
         for p in headers_dict.get(b"sec-websocket-protocol", b"").decode().split(",")
         if p.strip()
     ]
-    upstream_headers = _sanitized_ws_upstream_headers(headers_dict)
+    upstream_headers = {**_sanitized_ws_upstream_headers(headers_dict), **_own_service_headers(port)}
 
     if owner_id:
         activity.connection_opened(owner_id)

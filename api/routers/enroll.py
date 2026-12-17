@@ -23,7 +23,7 @@ import segno
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from api.config import APP_DOMAIN, OWNER_TOKEN
+from api.config import APP_DOMAIN, LIGHT_PAGE_CSS, OWNER_TOKEN
 from api.dependencies import get_current_user, require_trusted_origin
 from api.services import enrollment, sessions
 from api.services.auth import MASTER_COOKIE, start_session, token_is_owner
@@ -99,7 +99,7 @@ _PAGE_CSS = (
     "button{margin-top:20px;width:100%;padding:14px 20px;font-size:16px;font-weight:600;"
     "color:#0a0a0a;background:#f59e0b;border:0;border-radius:10px;cursor:pointer}"
     "button:hover{background:#fbbf24}"
-)
+) + LIGHT_PAGE_CSS
 
 _REDEEM_FAIL_HTML = (
     "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Link expired</title>"

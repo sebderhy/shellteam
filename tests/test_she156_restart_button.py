@@ -17,7 +17,8 @@ def _done(code: int = 0, err: str = "") -> subprocess.CompletedProcess:
 
 
 def test_restart_runs_outside_the_api_in_its_own_unit():
-    with patch("api.services.processes.subprocess.run", return_value=_done()) as run:
+    with patch("api.services.processes._deployment_is_current", return_value=True), \
+         patch("api.services.processes.subprocess.run", return_value=_done()) as run:
         processes.restart_services()
     argv = run.call_args.args[0]
     # Its own transient unit: stopping the API kills the API's cgroup, so a
@@ -151,3 +152,39 @@ def test_a_hidden_chip_is_really_hidden():
     # browser's default for [hidden]. It showed all the time, restart or not.
     html = (REPO / "frontend" / "dashboard.html").read_text()
     assert ".restart-chip[hidden] { display: none; }" in html
+
+
+# --- SHE-226: a restart applies a changed deployment, not just new code ---------
+# A pull that changes a unit file or the nginx config (the file server moving
+# to a unix socket) left a plain restart running new code against old config.
+
+
+def test_restart_reapplies_the_install_when_the_deployment_changed(tmp_path, monkeypatch):
+    monkeypatch.setattr(processes, "DEPLOY_STAMP", tmp_path / "deploy-applied")
+    (tmp_path / "deploy-applied").write_text("an-older-deployment\n")
+    with patch("api.services.processes.subprocess.run", return_value=_done()) as run:
+        processes.restart_services()
+    argv = run.call_args.args[0]
+    assert argv[:3] == ["systemd-run", "--user", "--no-block"]
+    assert argv[-2:] == ["bash", str(REPO / "install.sh")]
+    assert any(a.startswith("--setenv=PATH=") for a in argv)
+
+
+def test_restart_is_a_plain_restart_when_the_deployment_is_current(tmp_path, monkeypatch):
+    monkeypatch.setattr(processes, "DEPLOY_STAMP", tmp_path / "deploy-applied")
+    (tmp_path / "deploy-applied").write_text(processes.deploy_fingerprint() + "\n")
+    with patch("api.services.processes.subprocess.run", return_value=_done()) as run:
+        processes.restart_services()
+    assert "systemctl" in run.call_args.args[0]
+
+
+def test_installer_stamps_the_deployment_the_same_way_the_api_reads_it(tmp_path):
+    """One fingerprint, computed in bash by install.sh and in Python here."""
+    text = (REPO / "install.sh").read_text()
+    line = next(l for l in text.splitlines() if l.startswith("deploy_fingerprint()"))
+    out = subprocess.run(
+        ["bash", "-c", f'REPO="{REPO}"; {line}\ndeploy_fingerprint'],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert out == processes.deploy_fingerprint()
+    assert 'deploy_fingerprint > "$STATE/deploy-applied"' in text

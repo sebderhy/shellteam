@@ -756,7 +756,7 @@ def run_night(home: Path, *, preview: bool = False) -> dict:
         "read": {"conversations": len({p.conv.key for b in batches for p in b.pieces}),
                  "messages": sum(len(p.messages) for b in batches for p in b.pieces),
                  "chars": sum(b.chars for b in batches), "batches": len(batches)},
-        "not_read": {"automated": len(found.automated), "hidden": found.hidden,
+        "not_read": {"automated": len(found.automated), "hidden": found.hidden, "private": found.private,
                      "sources": reading.unread_sources(home) + [
                          f"{name}: reading failed, see the logs" for name in found.failed_sources]},
     }
