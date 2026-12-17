@@ -5,6 +5,13 @@ All notable changes to ShellTeam are documented here. Format:
 
 ## [Unreleased]
 
+## [0.1.71] - 2026-12-17
+
+### Fixed
+- **The test suite passes on a machine without ShellTeam installed.** One
+  backup-browser test relied on a key only an installed box has. No change to
+  ShellTeam itself.
+
 ## [0.1.70] - 2026-12-17
 
 ### Security

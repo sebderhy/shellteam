@@ -8,6 +8,10 @@ import { WebSocketServer } from "ws";
 import { createBrowserBackups, BACKUP_ON, BACKUP_OFF } from "../lib/browser-backup.mjs";
 import { createBrowserGate } from "../lib/browser-gate.mjs";
 
+// The cockpit reaches the control plane with the box's internal key; a box
+// has it in its environment, CI does not (v0.1.70 CI, SHE-247).
+process.env.SHELLTEAM_AI_TOKEN = "qa-internal-key";
+
 function fakeControlPlane({ startStatus = 200 } = {}) {
   const calls = [];
   let n = 0;
