@@ -43,7 +43,13 @@
         "demanding reasoning and long-horizon agentic work') replaced Fable 5.1 the day it shipped",
         "(platform.claude.com/docs/en/models/fable-5-2/overview; SHE-154). Models API: claude-fable-5-2.",
         "Claude Code 2.1.319 flags it `unrecognized_model` but answers; 2.1.321 knows it. Verified",
-        "2026-11-09 on 2.1.321 over a subscription."
+        "2026-11-09 on 2.1.321 over a subscription.",
+        "Opus 5.6 and Sonnet 5.6 (released 2026-12-21, 1M context, 128K output; Opus $4/$20, Sonnet $2/$10",
+        "per 1M tokens; claude-opus-5-6 and claude-sonnet-5-6, platform.claude.com/docs/en/models/opus-5-6/overview)",
+        "are added beside 5.5, which stays available: neither replaces the other. Opus 5.6 is the family default.",
+        "Opus 5.6 needs 30-day data retention unless the organization has zero data retention (else the API answers 400).",
+        "Claude Code 2.1.353 answers both with an `unrecognized_model` warning; 2.1.354 knows them. Verified",
+        "2026-12-21 on 2.1.354 over a subscription (one-word turn on each model)."
       ],
       "match": {
         "prefixes": [
@@ -61,8 +67,18 @@
           "limit": { "context": 1000000 }
         },
         {
+          "id": "claude-opus-5-6",
+          "name": "Opus 5.6",
+          "limit": { "context": 1000000 }
+        },
+        {
           "id": "claude-opus-5-5",
           "name": "Opus 5.5",
+          "limit": { "context": 1000000 }
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "name": "Sonnet 5.6",
           "limit": { "context": 1000000 }
         },
         {

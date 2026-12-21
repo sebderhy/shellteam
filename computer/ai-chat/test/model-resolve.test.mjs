@@ -28,6 +28,17 @@ test("known models pass through untouched (by id and by cli form)", () => {
   assert.equal(resolveModelId("gpt-6.2-sol"), "gpt-6.2-sol");
 });
 
+test("Opus 5.6 and Sonnet 5.6 are offered, the default is Opus 5.6, and 5.5 stays available", () => {
+  // Anthropic released both on 2026-12-21 and kept 5.5 live: neither replaces the other.
+  assert.equal(DEFAULT_CLAUDE_MODEL, "claude-opus-5-6");
+  assert.equal(isKnownModel("claude-opus-5-6"), true);
+  assert.equal(isKnownModel("claude-sonnet-5-6"), true);
+  assert.equal(resolveModelId("claude-sonnet-5-6"), "claude-sonnet-5-6");
+  assert.equal(isKnownModel("claude-opus-5-5"), true);
+  assert.equal(resolveModelId("claude-opus-5-5"), "claude-opus-5-5");
+  assert.equal(resolveModelId("claude-sonnet-5-5"), "claude-sonnet-5-5");
+});
+
 test("a retired model moves to the model that replaced it, not the family flagship", () => {
   // Sonnet 5 -> Sonnet 5.5 (not Opus 5.5, the Claude default): a fast-tier tab
   // stays fast-tier. GPT-6 Sol -> GPT-6.1 Sol at the SAME effort.

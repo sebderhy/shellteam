@@ -60,7 +60,7 @@ export const CODEX_HISTORY_DIR = join(HOME, ".config", "shellteam", "codex-histo
 // survives Claude Code's own 30-day transcript cleanup (SHE-173).
 export const CLAUDE_TRANSCRIPT_KEEP_DIR = join(HOME, ".config", "shellteam", "claude-transcripts");
 export const BROKER_STATE_FILE = join(HOME, ".config", "shellteam", "delegation-broker.json");
-export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
+export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-6";
 export const DEFAULT_CODEX_MODEL = "gpt-6.2-sol-max";
 export const DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-argon-high";
 // Back-compat alias — the generic "default model" is the Claude default.

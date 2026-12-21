@@ -33,7 +33,7 @@ window.App = {
         ws: null,
         sessionId: null,
         isGenerating: false,
-        currentModel: 'claude-opus-5-5',
+        currentModel: 'claude-opus-5-6',
         totalCost: 0,
         hasApiKey: false,
         hasOpenAIKey: false,
@@ -1694,7 +1694,7 @@ function autoSwitchToAuthedModel() {
     // Preference order: Claude Opus → Codex GPT-6.1 Sol → Pi.
     // Pi is the fallback when the box has a Fireworks key configured.
     const fallbacks = [
-        { check: () => agentInstalled('claude') && familyHasAuth('claude'), model: 'claude-opus-5-5' },
+        { check: () => agentInstalled('claude') && familyHasAuth('claude'), model: 'claude-opus-5-6' },
         { check: () => agentInstalled('codex') && familyHasAuth('codex'), model: preferredModelFor('codex', 'gpt-6.1-sol-max') },
         { check: () => agentInstalled('pi') && S.hasPi, model: piDefaultModel() },
     ];

@@ -5,6 +5,14 @@ All notable changes to ShellTeam are documented here. Format:
 
 ## [Unreleased]
 
+## [0.1.72] - 2026-12-21
+
+### Added
+- **Claude Opus 5.6 and Sonnet 5.6** are in the model list, next to Opus 5.5
+  and Sonnet 5.5 (which stay available). Opus 5.6 is now the Claude default
+  for new chats. Both work on the current Claude Code; boxes on an older
+  Claude Code get an unrecognized-model warning until they run `claude update`.
+
 ## [0.1.71] - 2026-12-17
 
 ### Fixed
