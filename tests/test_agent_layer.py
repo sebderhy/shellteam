@@ -363,6 +363,40 @@ def test_domain_render_uses_app_domain_everywhere(home: Path, monkeypatch):
     assert "owner-PORT.example.com" not in rendered
 
 
+def test_lan_host_render_uses_plain_http_and_the_port(home: Path, monkeypatch):
+    """SHE-248: a --lan-host box (APP_DOMAIN is one of SIBLING_PORT_HOSTS) has no
+    TLS proxy. Agents wrote `https://devbox/reports/x.html` while the box answers
+    at `http://devbox:<API_PORT>/`, so every link led nowhere."""
+    import api.services.agent_layer as al
+
+    monkeypatch.setattr(al, "APP_DOMAIN", "devbox")
+    monkeypatch.setattr(al, "SIBLING_PORT_HOSTS", {"devbox", "devbox.corp.example"})
+    monkeypatch.setenv("API_PORT", "8080")
+    rendered = al._render_box_template(al._persona_template_with_environment(), "owner", home)
+    assert "http://devbox:8080/tmp/chart.png" in rendered
+    assert "https://devbox/" not in rendered
+    assert "https://owner-" not in rendered
+    assert "http://devbox:3000" in rendered
+    assert "owner.localhost" not in rendered
+
+
+def test_app_url_on_a_lan_host_box_is_plain_http_with_the_port(monkeypatch):
+    """SHE-248: share links, guest links and report notices use APP_URL."""
+    import importlib
+    import api.config as cfg
+
+    monkeypatch.setenv("APP_DOMAIN", "devbox")
+    monkeypatch.setenv("SIBLING_PORT_HOSTS", "devbox,devbox.corp.example")
+    monkeypatch.setenv("API_PORT", "8080")
+    try:
+        assert importlib.reload(cfg).APP_URL == "http://devbox:8080"
+        monkeypatch.setenv("APP_DOMAIN", "box.example.com")
+        assert importlib.reload(cfg).APP_URL == "https://box.example.com"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(cfg)
+
+
 def test_lifespan_rematerializes_agent_layer(monkeypatch):
     """The API boot must re-render the layer from current config (the SHE-77 root
     cause: nothing did after install, so a §4.5 domain flip never landed). The

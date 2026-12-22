@@ -117,6 +117,9 @@ def test_no_root_and_lan_installs_always_get_a_token():
     lan = lan[:lan.index("\nfi\n")]
     for line in ("set_env SIBLING_PORT_HOSTS", "set_env API_HOST 0.0.0.0", "set_env AI_CHAT_HOST 0.0.0.0", "ensure_strong_token"):
         assert line in lan
+    # SHE-248: agents learn the box's address from APP_DOMAIN; left at localhost,
+    # every link they write is dead from the laptop that opens the box.
+    assert 'set_env APP_DOMAIN "${LAN_HOSTS%%,*}"' in lan
 
 
 def test_units_are_pinned_to_the_machine_only_on_a_shared_home():

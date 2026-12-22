@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-from api.config import APP_DOMAIN, BROWSER_GATE_PORT, MODULES
+from api.config import APP_DOMAIN, BROWSER_GATE_PORT, MODULES, SIBLING_PORT_HOSTS
 from api.services.agent_config import (
     AI_PROXY_BASE,
     CONFIG_TEMPLATE_DIR,
@@ -388,7 +388,11 @@ def _render_box_template(template: str, username: str, home_dir: Path) -> str:
     local port (`http://localhost:3000`), which is how a localhost box actually
     exposes them.
     """
-    if APP_DOMAIN and APP_DOMAIN != "localhost":
+    # A --lan-host box (APP_DOMAIN is one of SIBLING_PORT_HOSTS) has no TLS
+    # proxy and no wildcard DNS: it renders like localhost, under its own name
+    # (SHE-248).
+    direct = not APP_DOMAIN or APP_DOMAIN == "localhost" or APP_DOMAIN.lower() in SIBLING_PORT_HOSTS
+    if not direct:
         rendered = template.replace("{username}.localhost", APP_DOMAIN)
         # Port-preview hosts hang off the FULL dashboard domain — the proxy's
         # SUBDOMAIN_RE matches `<owner>-<port>.<APP_DOMAIN>` and the Caddy
@@ -398,10 +402,11 @@ def _render_box_template(template: str, username: str, home_dir: Path) -> str:
         rendered = rendered.replace(".localhost", f".{APP_DOMAIN}")  # port hosts
     else:
         api_port = os.environ.get("API_PORT", "8000")
+        host = APP_DOMAIN or "localhost"
         rendered = re.sub(
-            r"https://\{username\}-(PORT|[0-9]+)\.localhost", r"http://localhost:\1", template
+            r"https://\{username\}-(PORT|[0-9]+)\.localhost", rf"http://{host}:\1", template
         )
-        rendered = rendered.replace("https://{username}.localhost", f"http://localhost:{api_port}")
+        rendered = rendered.replace("https://{username}.localhost", f"http://{host}:{api_port}")
     rendered = _hydrate(rendered, username)
     return rendered.replace("/home/user", str(home_dir))
 

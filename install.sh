@@ -1086,6 +1086,9 @@ if [ -n "$LAN_HOSTS" ]; then
     printf '%s' "$LAN_HOSTS" | grep -Eq '^[a-z0-9.-]+(,[a-z0-9.-]+)*$' \
         || die "--lan-host takes host names separated by commas (got '$LAN_HOSTS')."
     set_env SIBLING_PORT_HOSTS "$LAN_HOSTS"
+    # Agents learn the box's address from APP_DOMAIN: left at localhost, every
+    # link they write is dead from the laptop that opens the box (SHE-248).
+    case "$(env_val APP_DOMAIN)" in ""|localhost) set_env APP_DOMAIN "${LAN_HOSTS%%,*}" ;; esac
     set_env API_HOST 0.0.0.0
     set_env AI_CHAT_HOST 0.0.0.0
     ensure_strong_token "the box is reached from other machines"

@@ -48,6 +48,18 @@ function extraHosts() {
     .filter(Boolean);
 }
 
+/**
+ * True when browsers reach the dashboard directly at <APP_DOMAIN>:<API_PORT>
+ * over plain HTTP: a localhost box, or a box reached by name on a private
+ * network (install.sh --lan-host, APP_DOMAIN one of SIBLING_PORT_HOSTS).
+ * False when a TLS proxy serves https://APP_DOMAIN (SHE-248).
+ */
+export function appDomainIsDirect(env = process.env) {
+  const domain = (env.APP_DOMAIN || "localhost").toLowerCase();
+  if (domain === "localhost") return true;
+  return (env.SIBLING_PORT_HOSTS || "").split(",").map((h) => h.trim().toLowerCase()).includes(domain);
+}
+
 export function hostIsOurs(hostHeader) {
   const host = hostnameOf(hostHeader);
   if (!host) return false;

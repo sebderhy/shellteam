@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 
 APP_DOMAIN = os.environ.get("APP_DOMAIN", "localhost")
-APP_URL = f"https://{APP_DOMAIN}"
 
 # --- Single-user (OSS) ownership ---
 # ShellTeam OSS is single-tenant: one owner controls the whole box. The owner's
@@ -167,6 +166,12 @@ FILE_PORT = 80
 # must be able to claim it (the container previously hardcoded 3000 and any
 # `npm run dev` on a --full box died with EADDRINUSE).
 API_PORT = int(os.environ.get("API_PORT", "8000"))
+# The address browsers open the dashboard at. Behind a TLS proxy (Caddy, or a
+# company proxy per INSTALL.md §4.5) it is https://APP_DOMAIN. A box reached by
+# name on a private network (install.sh --lan-host: APP_DOMAIN is one of
+# SIBLING_PORT_HOSTS) has no proxy: plain HTTP on API_PORT (SHE-248).
+APP_DOMAIN_IS_DIRECT = APP_DOMAIN.lower() in SIBLING_PORT_HOSTS
+APP_URL = f"http://{APP_DOMAIN}:{API_PORT}" if APP_DOMAIN_IS_DIRECT else f"https://{APP_DOMAIN}"
 # The address the control plane binds (the unit passes it to uvicorn). Loopback
 # unless the box is reached directly over a private network by name
 # (install.sh --lan-host): no Caddy in front, so it listens on the interface.

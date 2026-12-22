@@ -147,7 +147,7 @@ scrubMasterToken();
 import { createLiveDelegationBroker } from "./lib/delegation-broker.mjs";
 import { collectUsageCached } from "./lib/usage.mjs";
 import { aiAvailability, startAiAvailabilityPolling } from "./lib/ai-availability.mjs";
-import { refuseCrossSite, frameAncestors } from "./lib/request-gate.mjs";
+import { refuseCrossSite, frameAncestors, appDomainIsDirect } from "./lib/request-gate.mjs";
 import { sendId, alreadyTaken, markTaken } from "./lib/send-receipts.mjs";
 
 // --- State ---
@@ -772,6 +772,8 @@ async function handleRequest(req, res) {
       // Enabled modules (layer.json) — the frontend keeps first-run copy
       // honest: never promise a browser/apps the install doesn't have.
       modules: enabledModules(),
+      // Reached at <name>:<API_PORT> over plain HTTP, not behind a TLS proxy (SHE-248).
+      direct: appDomainIsDirect(process.env),
     });
     return;
   }

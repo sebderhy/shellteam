@@ -5,6 +5,18 @@ All notable changes to ShellTeam are documented here. Format:
 
 ## [Unreleased]
 
+## [0.1.73] - 2026-12-22
+
+### Changed
+- **Opus 5.6 and Sonnet 5.6 replace Opus 5.5 and Sonnet 5.5.** A chat set to
+  a 5.5 model moves to its 5.6 on its next message: Sonnet stays Sonnet.
+
+### Fixed
+- **Links agents write work on a machine opened by name on a private
+  network** (`--lan-host`). They pointed at `https://<name>/…`, with no port,
+  while the machine answers at `http://<name>:<port>/`. Re-run the installer
+  with your `--lan-host` names to pick it up (SHE-248).
+
 ## [0.1.72] - 2026-12-21
 
 ### Added

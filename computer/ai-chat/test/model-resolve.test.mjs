@@ -20,7 +20,7 @@ test("orphaned Claude model resolves to the Claude default", () => {
 test("known models pass through untouched (by id and by cli form)", () => {
   // catalog id
   assert.equal(resolveModelId("claude-fable-5-2"), "claude-fable-5-2");
-  assert.equal(resolveModelId("claude-sonnet-5-5"), "claude-sonnet-5-5");
+  assert.equal(resolveModelId("claude-sonnet-5-6"), "claude-sonnet-5-6");
   // the current default is itself a known model
   assert.equal(resolveModelId(DEFAULT_CLAUDE_MODEL), DEFAULT_CLAUDE_MODEL);
   // cli-form id (catalog id is gpt-6.2-sol-max) is still a known model
@@ -28,22 +28,22 @@ test("known models pass through untouched (by id and by cli form)", () => {
   assert.equal(resolveModelId("gpt-6.2-sol"), "gpt-6.2-sol");
 });
 
-test("Opus 5.6 and Sonnet 5.6 are offered, the default is Opus 5.6, and 5.5 stays available", () => {
-  // Anthropic released both on 2026-12-21 and kept 5.5 live: neither replaces the other.
+test("Opus 5.6 and Sonnet 5.6 replace 5.5; a tab pinned to 5.5 moves to its 5.6", () => {
   assert.equal(DEFAULT_CLAUDE_MODEL, "claude-opus-5-6");
   assert.equal(isKnownModel("claude-opus-5-6"), true);
   assert.equal(isKnownModel("claude-sonnet-5-6"), true);
-  assert.equal(resolveModelId("claude-sonnet-5-6"), "claude-sonnet-5-6");
-  assert.equal(isKnownModel("claude-opus-5-5"), true);
-  assert.equal(resolveModelId("claude-opus-5-5"), "claude-opus-5-5");
-  assert.equal(resolveModelId("claude-sonnet-5-5"), "claude-sonnet-5-5");
+  assert.equal(isKnownModel("claude-opus-5-5"), false);
+  assert.equal(isKnownModel("claude-sonnet-5-5"), false);
+  assert.equal(resolveModelId("claude-opus-5-5"), "claude-opus-5-6");
+  // A fast-tier tab stays fast-tier, not the Opus default.
+  assert.equal(resolveModelId("claude-sonnet-5-5"), "claude-sonnet-5-6");
 });
 
 test("a retired model moves to the model that replaced it, not the family flagship", () => {
-  // Sonnet 5 -> Sonnet 5.5 (not Opus 5.5, the Claude default): a fast-tier tab
+  // Sonnet 5 -> Sonnet 5.6 (not Opus 5.6, the Claude default): a fast-tier tab
   // stays fast-tier. GPT-6 Sol -> GPT-6.1 Sol at the SAME effort.
   assert.equal(isKnownModel("claude-sonnet-5"), false);
-  assert.equal(resolveModelId("claude-sonnet-5"), "claude-sonnet-5-5");
+  assert.equal(resolveModelId("claude-sonnet-5"), "claude-sonnet-5-6");
   assert.equal(resolveModelId("gpt-6-sol-ultra"), "gpt-6.2-sol-ultra");
   assert.equal(resolveModelId("gpt-6-sol-max"), "gpt-6.2-sol-max");
   assert.equal(resolveModelId("gpt-6-sol"), "gpt-6.2-sol-max", "cli-form id of a retired model");

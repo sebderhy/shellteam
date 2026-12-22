@@ -46,7 +46,7 @@
         "2026-11-09 on 2.1.321 over a subscription.",
         "Opus 5.6 and Sonnet 5.6 (released 2026-12-21, 1M context, 128K output; Opus $4/$20, Sonnet $2/$10",
         "per 1M tokens; claude-opus-5-6 and claude-sonnet-5-6, platform.claude.com/docs/en/models/opus-5-6/overview)",
-        "are added beside 5.5, which stays available: neither replaces the other. Opus 5.6 is the family default.",
+        "replace Opus 5.5 and Sonnet 5.5 (owner's call, 2026-12-22): a tab pinned to 5.5 moves to its 5.6. Opus 5.6 is the family default.",
         "Opus 5.6 needs 30-day data retention unless the organization has zero data retention (else the API answers 400).",
         "Claude Code 2.1.353 answers both with an `unrecognized_model` warning; 2.1.354 knows them. Verified",
         "2026-12-21 on 2.1.354 over a subscription (one-word turn on each model)."
@@ -69,22 +69,13 @@
         {
           "id": "claude-opus-5-6",
           "name": "Opus 5.6",
-          "limit": { "context": 1000000 }
-        },
-        {
-          "id": "claude-opus-5-5",
-          "name": "Opus 5.5",
+          "replaces": ["claude-opus-5-5"],
           "limit": { "context": 1000000 }
         },
         {
           "id": "claude-sonnet-5-6",
           "name": "Sonnet 5.6",
-          "limit": { "context": 1000000 }
-        },
-        {
-          "id": "claude-sonnet-5-5",
-          "name": "Sonnet 5.5",
-          "replaces": ["claude-sonnet-5"],
+          "replaces": ["claude-sonnet-5-5", "claude-sonnet-5"],
           "limit": { "context": 1000000 }
         },
         {

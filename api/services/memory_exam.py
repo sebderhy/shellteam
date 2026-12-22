@@ -73,7 +73,7 @@ ARMS = {
 # of 2026-11-13 and are compared from its saved runs; that system is gone.
 AGENT_ARMS = {"claude": ("off", "tree", "tree+own"),
               "codex": ("off", "tree")}
-DEFAULT_MODELS = {"claude": "claude-opus-5-5", "codex": None}  # None: the CLI's own default
+DEFAULT_MODELS = {"claude": "claude-opus-5-6", "codex": None}  # None: the CLI's own default
 
 
 def exam_dir(home: Path) -> Path:

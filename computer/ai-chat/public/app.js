@@ -230,9 +230,10 @@ const boxReady = loadBoxInfo().catch(err => {
 });
 
 function fileBaseUrl() {
-    if (BOX.appDomain && BOX.appDomain !== 'localhost') return `https://${BOX.appDomain}`;
-    // Sibling-ports mode (localhost / bare IP): files are served by the control
-    // plane on its own port, same hostname as the cockpit.
+    if (!BOX.direct && BOX.appDomain && BOX.appDomain !== 'localhost') return `https://${BOX.appDomain}`;
+    // Sibling-ports mode (localhost / bare IP / a --lan-host name, SHE-248):
+    // files are served by the control plane on its own port, same hostname as
+    // the cockpit.
     return `${location.protocol}//${location.hostname}:${BOX.apiPort}`;
 }
 
@@ -376,7 +377,7 @@ function linkifyPathsHtml(html) {
 // Codex the rules so these shouldn't be produced in the first place.
 function repairAgentUrlsHtml(html) {
     if (!html || html.indexOf('/home/') === -1 || !BOX.home) return html;
-    if (!BOX.appDomain || BOX.appDomain === 'localhost') return html;
+    if (BOX.direct || !BOX.appDomain || BOX.appDomain === 'localhost') return html;
     const base = BOX.appDomain.includes('.') ? BOX.appDomain.split('.').slice(1).join('.') : BOX.appDomain;
     const doc = new DOMParser().parseFromString(html, 'text/html');
     let changed = false;
