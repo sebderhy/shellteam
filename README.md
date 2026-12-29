@@ -184,10 +184,11 @@ Key variables:
 | `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` / `OPENAI_BASE_URL` | Optional: your company's AI gateway, used ahead of any subscription (also settable in Settings). |
 | `FIREWORKS_API_KEY` | Enables the Pi agent (relayed through `/internal/ai`). |
 | `ELEVENLABS_API_KEY` | Voice in the cockpit, both ways: dictating to an agent, and having its replies read out loud. |
+| `GEMINI_API_KEY` | Optional: the backup for that voice when ElevenLabs is out of credits, down or not set. Use a paid Google plan: on the free one, Google uses what you say to improve its products. |
 | `COMPOSIO_API_KEY` | Optional — enables Composio's 500+ app integrations over MCP. |
 | `LINEAR_API_KEY` | Needed by the `linear` module (Linear MCP). |
 
-The Fireworks, ElevenLabs, Composio and Linear keys can also be pasted in
+The Fireworks, ElevenLabs, Gemini, Composio and Linear keys can also be pasted in
 **Settings → Secrets**: each is checked with its provider and used at once, no
 restart.
 

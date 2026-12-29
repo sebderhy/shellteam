@@ -8,7 +8,7 @@ import logging
 import os
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -91,18 +91,19 @@ async def ai_status(request: Request) -> dict:
 
 
 @router.post("/stt", dependencies=[Depends(_verify_stt_token), Depends(_ai_limit)])
-async def speech_to_text(file: UploadFile = File(...)):
-    """Transcribe audio via ElevenLabs Scribe v2. Returns JSON {text, language_code}."""
+async def speech_to_text(file: UploadFile = File(...), dictation: bool = Form(False)):
+    """Transcribe audio. Returns JSON {text, language_code, backup}; `backup` when Gemini wrote it."""
     audio_bytes = await file.read()
     try:
-        text = await stt.transcribe(
+        transcript = await stt.transcribe(
             audio_bytes,
             filename=file.filename or "audio.mp3",
             content_type=file.content_type or "audio/mpeg",
+            dictation=dictation,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
-    return {"text": text, "language_code": ""}
+    return {"text": transcript.text, "language_code": "", "backup": transcript.backup}
 
 
 # --- Text-to-speech (cockpit spoken replies) ---
@@ -119,11 +120,14 @@ class SpeakRequest(BaseModel):
     # The language the text is in, when the writer said (SHE-239): picks a voice
     # native to it. A code, never free text: it ends up in an env var name.
     language: str = Field("", pattern=r"^([a-z]{2})?$")
+    # Keep the audio on the box so playing it again is free (SHE-252).
+    keep: bool = False
 
 
 @router.post("/tts", dependencies=[Depends(_verify_token), Depends(_tts_limit)])
 async def text_to_speech(req: SpeakRequest):
-    """Speak text with the owner's ElevenLabs key. Returns raw MP3 bytes.
+    """Speak text with the owner's ElevenLabs key. Returns raw MP3 bytes, or WAV
+    with `X-Speech-Backup: 1` when Gemini read it instead.
 
     Deliberately behind ``_verify_token``, not ``_verify_stt_token``: a guest's
     scoped voice token buys exactly one capability (transcription), and spending
@@ -131,12 +135,13 @@ async def text_to_speech(req: SpeakRequest):
     employees means adding a token for it, never widening this one.
     """
     try:
-        audio = await tts.synthesize(req.text, req.language)
+        speech = await tts.synthesize(req.text, req.language, keep=req.keep)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
-    return Response(content=audio, media_type="audio/mpeg")
+    return Response(content=speech.audio, media_type=speech.media_type,
+                    headers={"X-Speech-Backup": "1"} if speech.backup else None)
 
 
 # --- The backup browser (SHE-232) ---

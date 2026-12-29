@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from api.main import app
 from api.services.content_inline import (
     MAX_ASSET_BYTES,
-    inline_local_images,
+    inline_local_media,
 )
 
 MASTER = "fake-jwt-token"  # conftest's pinned OWNER_TOKEN
@@ -44,27 +44,37 @@ def home(tmp_path):
     return tmp_path
 
 
-# --- Unit: inline_local_images ----------------------------------------------------
+# --- Unit: inline_local_media ----------------------------------------------------
 
 class TestInlineUnit:
     def test_relative_ref_is_inlined(self, home):
-        out = inline_local_images(
+        out = inline_local_media(
             b'<img src="assets/pic.png">', "reports/r.html", home
         )
         assert b'src="' + PNG_DATA_URI + b'"' in out
 
+    @pytest.mark.parametrize("tag", [
+        b'<audio controls src="assets/note.mp3"></audio>',
+        b'<audio controls><source type="audio/mpeg" src="assets/note.mp3"></audio>',
+    ])
+    def test_a_sound_next_to_the_report_is_inlined(self, home, tag):
+        """SHE-251: players in a report answered 401 and could not play."""
+        (home / "reports/assets/note.mp3").write_bytes(b"ID3sound")
+        out = inline_local_media(tag, "reports/r.html", home)
+        assert b'src="data:audio/mpeg;base64,' + base64.b64encode(b"ID3sound") + b'"' in out
+
     def test_single_quoted_and_query_refs_are_inlined(self, home):
         html = b"<img src='assets/pic.png'><img src=\"assets/pic.png?v=2\">"
-        out = inline_local_images(html, "reports/r.html", home)
+        out = inline_local_media(html, "reports/r.html", home)
         assert out.count(PNG_DATA_URI) == 2
 
     def test_subtree_escape_is_refused(self, home):
         html = b'<img src="../outside.png">'
-        assert inline_local_images(html, "reports/r.html", home) == html
+        assert inline_local_media(html, "reports/r.html", home) == html
 
     def test_dotfile_is_refused(self, home):
         html = b'<img src=".secret.png">'
-        assert inline_local_images(html, "reports/r.html", home) == html
+        assert inline_local_media(html, "reports/r.html", home) == html
 
     def test_absolute_scheme_and_data_refs_are_untouched(self, home):
         html = (
@@ -73,25 +83,25 @@ class TestInlineUnit:
             b'<img src="//example.com/x.png">'
             b'<img src="data:image/png;base64,AAAA">'
         )
-        assert inline_local_images(html, "reports/r.html", home) == html
+        assert inline_local_media(html, "reports/r.html", home) == html
 
     def test_non_image_extension_is_refused(self, home):
         (home / "reports/assets/page.html").write_text("<p>not an image</p>")
         html = b'<img src="assets/page.html">'
-        assert inline_local_images(html, "reports/r.html", home) == html
+        assert inline_local_media(html, "reports/r.html", home) == html
 
     def test_per_asset_size_cap_holds(self, home):
         (home / "reports/assets/big.png").write_bytes(b"x" * (MAX_ASSET_BYTES + 1))
         html = b'<img src="assets/big.png">'
-        assert inline_local_images(html, "reports/r.html", home) == html
+        assert inline_local_media(html, "reports/r.html", home) == html
 
     def test_missing_file_is_left_alone(self, home):
         html = b'<img src="assets/nope.png">'
-        assert inline_local_images(html, "reports/r.html", home) == html
+        assert inline_local_media(html, "reports/r.html", home) == html
 
     def test_noop_returns_the_same_object(self, home):
         html = b"<p>no images at all</p>"
-        assert inline_local_images(html, "reports/r.html", home) is html
+        assert inline_local_media(html, "reports/r.html", home) is html
 
 
 # --- Integration: through serve_owner_file + the sandbox middleware ----------------

@@ -252,6 +252,18 @@ run caught that an editor save forwarded by the control plane was refused by
 the cockpit's cross-site check. Needs `nginx`, `uv` and `node`; touches nothing
 of the installed ShellTeam.
 
+### Reports beside the chat on a box opened by name
+
+```bash
+PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs node scripts/qa/lan-host-reports-e2e.mjs
+```
+
+Starts a real isolated stack the way `--lan-host` sets it up, opens it as
+`http://devbox:<port>` (short name, full name, phone width), and checks that a
+linked report opens in the side panel, that an edit reaches the file and that a
+comment lands in the chat (SHE-255). The link fix of SHE-248 passed its unit
+tests while the panel stayed shut on every such box.
+
 
 ## Why these are separate from the suites
 

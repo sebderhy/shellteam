@@ -18,7 +18,7 @@ function reportPanel() {
   const start = appSrc.indexOf("const ReportPanel = {");
   const end = appSrc.indexOf("\n};", start);
   const host = "you-3456.you.shellteam.sh";
-  const context = { URL, console, window: {}, location: { hostname: host, host, origin: `https://${host}`, href: `https://${host}/` } };
+  const context = { URL, console, BOX: {}, window: {}, location: { hostname: host, host, origin: `https://${host}`, href: `https://${host}/` } };
   vm.createContext(context);
   return vm.runInContext(appSrc.slice(start, end + 3) + "\nReportPanel;", context);
 }

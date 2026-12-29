@@ -59,6 +59,10 @@ from api.services.internal_auth import INTERNAL_HEADER, cockpit_headers
 from api.services.ratelimit import note_unpublished_read
 
 log = logging.getLogger(__name__)
+
+# The largest single WebSocket message an app on this box may send the browser.
+# A memory guard, well above anything ShellTeam's own pages send.
+WS_MAX_FRAME = 64 * 1024 * 1024
 router = APIRouter(tags=["proxy"])
 # Separate router for specific API endpoints (avoid catch-all conflict)
 _escaped_domain = re.escape(APP_DOMAIN)
@@ -774,7 +778,7 @@ def _inline_sandboxed_images(request: Request, response: Response, relpath: str)
     rationale and the safety bounds.
     """
     return _rewrite_sandboxed_html(
-        request, response, lambda body: content_inline.inline_local_images(body, relpath, HOME_DIR)
+        request, response, lambda body: content_inline.inline_local_media(body, relpath, HOME_DIR)
     )
 
 
@@ -1266,7 +1270,7 @@ async def proxy_websocket(scope, receive, send):
     try:
         async with websockets.connect(
             target_url,
-            max_size=20 * 1024 * 1024,
+            max_size=WS_MAX_FRAME,
             subprotocols=requested_protocols or None,
             additional_headers=upstream_headers or None,
         ) as container_ws:
@@ -1290,11 +1294,16 @@ async def proxy_websocket(scope, receive, send):
                         await container_ws.send(bdata)
 
             async def container_to_browser():
-                async for msg in container_ws:
-                    if isinstance(msg, str):
-                        await browser_ws.send_text(msg)
-                    else:
-                        await browser_ws.send_bytes(msg)
+                try:
+                    async for msg in container_ws:
+                        if isinstance(msg, str):
+                            await browser_ws.send_text(msg)
+                        else:
+                            await browser_ws.send_bytes(msg)
+                except websockets.exceptions.ConnectionClosedError as e:
+                    # Too big a frame lands here: the page reconnects into the same
+                    # one, so the log has to name it (SHE-254).
+                    log.warning("WS proxy: %s:%s%s closed abnormally: %s", ip, port, path, e)
 
             tasks = [
                 asyncio.create_task(browser_to_container()),

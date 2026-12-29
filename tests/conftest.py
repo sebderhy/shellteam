@@ -58,6 +58,10 @@ os.environ["SHELLTEAM_AI_TOKEN"] = "test-internal-ai-secret"
 for _gateway_var in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "OPENAI_BASE_URL"):
     os.environ[_gateway_var] = ""
 
+# The backup voice answers when ElevenLabs fails (SHE-253): with the box's real
+# key, every test of such a failure would call Google.
+os.environ["GEMINI_API_KEY"] = ""
+
 # Hard-set to "" (present-but-falsy, so load_dotenv can't refill it — see the
 # notify-vars note below): with an ambient/`.env` COMPOSIO_API_KEY the
 # integrations tests would pass the module-availability gate and any unmocked

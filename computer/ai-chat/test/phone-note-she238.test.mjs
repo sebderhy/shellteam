@@ -47,3 +47,11 @@ test("the server adds it only to a phone's message, only when the flag is on, af
 test("SHE-239: the agent is asked to say which language it speaks in", () => {
   assert.match(withPhoneNote("x", { voice: true }), /voice-note followed by the two-letter code[^]*voice-note fr/);
 });
+
+test("SHE-250: the voice note is spoken to someone, not the written reply read out", () => {
+  const note = withPhoneNote("x", { voice: true });
+  assert.match(note, /on the phone to someone you know/);
+  assert.match(note, /not your written reply read out/);
+  assert.match(note, /under 1200 characters/);
+  assert.equal(withoutPhoneNote(note), "x", "the note still comes off whole");
+});

@@ -39,6 +39,7 @@ already covers — the edits are unnecessary). Pinned by
 | Memory (facts, printed views, bookmarks, its own git history; a box that had the old knowledge files keeps them 30 days at `~/.shellteam/knowledge/`) | `~/.shellteam/memory/` | `uninstall.sh --purge` |
 | Dream run artifacts (audit trail: prompts, deltas, reports) | `~/.shellteam/dream/` | `uninstall.sh --purge` |
 | Images pasted into the chat for Codex, Pi and Antigravity (kept 7 days) | `~/.shellteam/attachments/` | `uninstall.sh --purge` |
+| Voice notes you played, so playing one again is free (200 MB at most, the oldest go first; never from a private chat) | `~/.shellteam/speech/` | `uninstall.sh --purge` |
 | Secrets vault: your API keys (Settings -> Secrets), owner-only `0600`, plus where agents wrote each one | `~/.shellteam/secrets.json` | `uninstall.sh --purge` |
 | What you use in the cockpit: a count per control (a fixed name such as `chat.compact`), per day and per screen. Never anything you wrote. Read with `bin/shellteam-usage` | `~/.config/shellteam/ui-use.json` (owner-only `0600`, kept 400 days) | `uninstall.sh --purge` |
 | Steel browser (opt-in: part of `--full`) | Docker container `shellteam-steel` on its own network `shellteam-browser-net` (inter-container traffic off) | `uninstall.sh` |

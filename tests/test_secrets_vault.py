@@ -188,7 +188,8 @@ def test_missing_key_error_says_where_to_get_it(tmp_path):
 
 def test_suggestions_are_well_formed_and_served(client, auth_header):
     from api.services import feature_keys
-    served = feature_keys.suggestions() + vault.SUGGESTIONS   # ShellTeam's own keys first
+    ours = feature_keys.suggestions()   # ShellTeam's own keys first, and offered once
+    served = ours + [s for s in vault.SUGGESTIONS if s["name"] not in {o["name"] for o in ours}]
     names = [s["name"] for s in served]
     assert len(names) == len(set(names))
     for s in served:

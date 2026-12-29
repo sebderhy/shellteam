@@ -695,11 +695,11 @@ window.Chat = {
     },
 
     /** Speech for `text` as a player, or null when there is nothing to say. */
-    async fetchSpeech(text, language) {
+    async fetchSpeech(text, language, { keep = false } = {}) {
         const resp = await fetch('/speak', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, ...(language ? { language } : {}) }),
+            body: JSON.stringify({ text, ...(language ? { language } : {}), ...(keep ? { keep } : {}) }),
         });
         if (resp.status === 204) return null;
         if (!resp.ok) {
@@ -708,14 +708,16 @@ window.Chat = {
         }
         const audio = new Audio(URL.createObjectURL(await resp.blob()));
         audio.controls = true;
-        return { audio, truncated: resp.headers.get('X-Speech-Truncated') === '1' };
-    },
-
-    truncatedNote() {
-        const note = document.createElement('span');
-        note.className = 'reply-audio-note';
-        note.textContent = 'Long reply: the audio stops early, the text has the rest.';
-        return note;
+        const notes = [
+            resp.headers.get('X-Speech-Truncated') === '1' && 'Long reply: the audio stops early, the text has the rest.',
+            resp.headers.get('X-Speech-Backup') === '1' && 'Backup voice (Google Gemini).',
+        ].filter(Boolean).map((text) => {
+            const note = document.createElement('span');
+            note.className = 'reply-audio-note';
+            note.textContent = text;
+            return note;
+        });
+        return { audio, notes };
     },
 
     /**
@@ -748,10 +750,10 @@ window.Chat = {
             const speech = await this.fetchSpeech(markdown);
             // Nothing to say (all code, table or link): simply a written reply.
             if (!speech) { fold(false); player.remove(); return; }
-            const { audio, truncated } = speech;
+            const { audio, notes } = speech;
             this.currentAudio = audio;
             status.replaceWith(audio);
-            if (truncated) player.appendChild(this.truncatedNote());
+            player.append(...notes);
             // Autoplay is allowed because sending the message was a user
             // gesture, but a browser can still refuse. Then the player just
             // waits to be pressed rather than failing silently.

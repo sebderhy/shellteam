@@ -121,7 +121,8 @@ class TestPastingAShellTeamKeyInSecrets:
         assert not [r for r in app.routes if "feature-keys" in getattr(r, "path", "")]
         suggestions = client.get("/api/settings/secrets", headers=auth_header).json()["suggestions"]
         ours = {s["name"] for s in suggestions if s["group"] == "ShellTeam"}
-        assert ours == {"FIREWORKS_API_KEY", "ELEVENLABS_API_KEY", "COMPOSIO_API_KEY", "LINEAR_API_KEY", "BROWSER_USE_API_KEY"}
+        assert ours == {"FIREWORKS_API_KEY", "ELEVENLABS_API_KEY", "COMPOSIO_API_KEY", "LINEAR_API_KEY", "BROWSER_USE_API_KEY",
+                        "GEMINI_API_KEY"}
 
 
 class TestAdoptingShellTeamsOwnFile:
@@ -158,7 +159,7 @@ class TestInternalAiStatus:
     def _get(self, client, monkeypatch, **env):
         from api.services.internal_auth import make_token
 
-        for var in ("ELEVENLABS_API_KEY", "FIREWORKS_API_KEY"):
+        for var in ("ELEVENLABS_API_KEY", "GEMINI_API_KEY", "FIREWORKS_API_KEY"):
             monkeypatch.delenv(var, raising=False)
         for var, value in env.items():
             monkeypatch.setenv(var, value)
@@ -186,5 +187,8 @@ class TestInternalAiStatus:
         assert resp.json() == {"stt": False, "tts": False, "pi": False, "browser_backup": False, "phone_replies": False}
         resp = self._get(client, monkeypatch, ELEVENLABS_API_KEY="el", FIREWORKS_API_KEY="fk")
         assert resp.json() == {"stt": True, "tts": True, "pi": True, "browser_backup": False, "phone_replies": False}
+        # The backup alone is enough for both (SHE-253).
+        resp = self._get(client, monkeypatch, GEMINI_API_KEY="g")
+        assert resp.json()["stt"] is True and resp.json()["tts"] is True
 
 

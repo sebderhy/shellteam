@@ -1,7 +1,8 @@
 """ShellTeam's own keys: the API keys that turn on its optional features.
 
 FIREWORKS_API_KEY (the Pi agent through the server-side proxy),
-ELEVENLABS_API_KEY (voice in and out), COMPOSIO_API_KEY (app connections),
+ELEVENLABS_API_KEY (voice in and out), GEMINI_API_KEY (its backup),
+COMPOSIO_API_KEY (app connections),
 LINEAR_API_KEY (Linear for agents) and BROWSER_USE_API_KEY (the backup
 browser). They are kept in Settings -> Secrets with
 every other key (the vault); the settings router checks a pasted one with its
@@ -29,7 +30,7 @@ from typing import Awaitable, Callable
 import httpx
 
 from api import config
-from api.services import stt
+from api.services import gemini_voice, stt
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +81,14 @@ async def validate_elevenlabs(key: str) -> str | None:
         {"xi-api-key": key},
         "ElevenLabs",
     )
+
+
+async def validate_gemini(key: str) -> str | None:
+    # Google answers 400, not 401, to a key it does not know.
+    error = await _probe(f"{gemini_voice.API}/models?pageSize=1", {"x-goog-api-key": key}, "Google Gemini")
+    if error and "HTTP 400" in error:
+        return "Google Gemini rejected this key (HTTP 400) — check that you pasted a valid key."
+    return error
 
 
 # Composio issues several key kinds; only a project key (ak_) drives the SDK and
@@ -176,6 +185,17 @@ FEATURE_KEYS: dict[str, FeatureKey] = {
         hint="Unlocks voice input from the mic button, and spoken agent replies.",
         hint_url="https://elevenlabs.io",
     ),
+    "gemini": FeatureKey(
+        name="gemini",
+        env_var="GEMINI_API_KEY",
+        label="Backup voice (Google Gemini)",
+        validate=validate_gemini,
+        capabilities=("stt", "tts"),
+        prefixes=("AIza",),
+        hint="Takes over the mic and spoken replies when ElevenLabs is out of credits, down or not set up. "
+        "Use a key on a paid Google plan: on the free plan, Google uses what you say to improve its products.",
+        hint_url="https://aistudio.google.com/apikey",
+    ),
     "composio": FeatureKey(
         name="composio",
         env_var="COMPOSIO_API_KEY",
@@ -218,11 +238,10 @@ def capability_status() -> dict[str, bool]:
     """Live `{capability: available}` flags for every key that gates one —
     read from os.environ at call time. The single source /internal/ai/status
     serves (never returns key values)."""
-    flags = {
-        capability: bool(os.environ.get(spec.env_var))
-        for spec in FEATURE_KEYS.values()
-        for capability in spec.capabilities
-    }
+    flags: dict[str, bool] = {}
+    for spec in FEATURE_KEYS.values():
+        for capability in spec.capabilities:  # any one of its keys is enough
+            flags[capability] = flags.get(capability, False) or bool(os.environ.get(spec.env_var))
     # Managed boxes transcribe through the relay with no ElevenLabs key on disk
     # (stt.transcribe's second source) — the mic must show for them too.
     flags["stt"] = flags["stt"] or stt.relay_configured()

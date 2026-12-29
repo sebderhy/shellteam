@@ -47,7 +47,8 @@ audio is a bad way to answer "what was that file path again?".
 
 Other choices worth recording:
 
-- **`eleven_flash_v2_5`, voice "River"**, both overridable via
+- *(Model replaced on 2026-12-23: see 20261223-voice-notes-sound-human.md.)*
+  **`eleven_flash_v2_5`, voice "River"**, both overridable via
   `SHELLTEAM_TTS_VOICE` / `SHELLTEAM_TTS_MODEL`. Flash is the low-latency model
   and half the credit cost of `eleven_v3`; a reply lands mid-conversation, so
   latency beats expressiveness.

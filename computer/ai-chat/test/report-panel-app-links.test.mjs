@@ -17,7 +17,7 @@ function reportPanelAt(hostname) {
   const end = appSrc.indexOf("\n};", start);
   assert.ok(start > 0 && end > start, "ReportPanel object must exist in app.js");
   const src = appSrc.slice(start, end + 3) + "\nReportPanel;";
-  const context = { URL, console, window: {}, location: { hostname, origin: `https://${hostname}`, href: `https://${hostname}/` } };
+  const context = { URL, console, BOX: {}, window: {}, location: { hostname, origin: `https://${hostname}`, href: `https://${hostname}/` } };
   vm.createContext(context);
   return vm.runInContext(src, context);
 }
@@ -58,7 +58,7 @@ test("laptop install: <name>.localhost apps open, localhost:3456 itself does not
   const local = { hostname: "localhost", origin: "http://localhost:3456", href: "http://localhost:3456/" };
   const start = appSrc.indexOf("const ReportPanel = {");
   const end = appSrc.indexOf("\n};", start);
-  const context = { URL, console, window: {}, location: local };
+  const context = { URL, console, BOX: {}, window: {}, location: local };
   vm.createContext(context);
   const lp = vm.runInContext(appSrc.slice(start, end + 3) + "\nReportPanel;", context);
   assert.equal(lp.isBoxReport("http://kahava.localhost/"), true);

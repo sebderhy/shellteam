@@ -133,7 +133,10 @@ export async function handleTranscribe(req, res) {
   const header = Buffer.from(
     `--${formBoundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileData.filename}"\r\nContent-Type: ${fileData.contentType}\r\n\r\n`
   );
-  const footer = Buffer.from(`\r\n--${formBoundary}--\r\n`);
+  // Only the mic posts here, so it is always dictation: hesitations left out (SHE-249).
+  const footer = Buffer.from(
+    `\r\n--${formBoundary}\r\nContent-Disposition: form-data; name="dictation"\r\n\r\ntrue\r\n--${formBoundary}--\r\n`
+  );
   const formBody = Buffer.concat([header, fileData.data, footer]);
 
   try {
@@ -156,7 +159,7 @@ export async function handleTranscribe(req, res) {
       return;
     }
     const data = await resp.json();
-    jsonResponse(res, 200, { text: data.text || "" });
+    jsonResponse(res, 200, { text: data.text || "", backup: data.backup === true });
   } catch (err) {
     console.error("[media] STT error:", err.message);
     jsonResponse(res, 502, { error: "Transcription service unavailable" });
@@ -204,7 +207,8 @@ export async function handleSpeak(req, res) {
     const resp = await fetch(`${INTERNAL_API_BASE}/internal/ai/tts`, {
       method: "POST",
       headers: { ...authHeaders, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, ...(/^[a-z]{2}$/.test(payload?.language) ? { language: payload.language } : {}) }),
+      body: JSON.stringify({ text, ...(/^[a-z]{2}$/.test(payload?.language) ? { language: payload.language } : {}),
+        ...(payload?.keep === true ? { keep: true } : {}) }),
     });
     if (!resp.ok) {
       const body = await resp.text();
@@ -216,7 +220,9 @@ export async function handleSpeak(req, res) {
     }
     const audio = Buffer.from(await resp.arrayBuffer());
     res.writeHead(200, {
-      "Content-Type": "audio/mpeg",
+      "Content-Type": resp.headers.get("content-type") || "audio/mpeg",
+      // Gemini read it because ElevenLabs could not (SHE-253): the page says so.
+      "X-Speech-Backup": resp.headers.get("x-speech-backup") === "1" ? "1" : "0",
       "Content-Length": audio.length,
       // The player is rendered next to the note that the reply was shortened.
       "X-Speech-Truncated": truncated ? "1" : "0",

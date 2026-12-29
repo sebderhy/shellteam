@@ -11,8 +11,8 @@ import { dirname, join } from "node:path";
 const chat = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../public/chat.js"), "utf8");
 const m = chat.match(/    async speakReply\(container, markdown\) \{[\s\S]*?\n    \},\n/);
 assert.ok(m, "chat.js must define speakReply");
-const helpers = chat.match(/    async fetchSpeech\(text, language\) \{[\s\S]*?\n    \},\n\n    truncatedNote\(\) \{[\s\S]*?\n    \},\n/);
-assert.ok(helpers, "chat.js must define fetchSpeech and truncatedNote");
+const helpers = chat.match(/    async fetchSpeech\(text, language[^\n]*\) \{[\s\S]*?\n    \},\n/);
+assert.ok(helpers, "chat.js must define fetchSpeech");
 
 function el(tag) {
   const classes = new Set();
@@ -70,4 +70,10 @@ test("a reply with nothing to say out loud stays a written reply", async () => {
   const { container, player } = await run(ok(204));
   assert.ok(!container.classList.contains("voice-folded"));
   assert.ok(player.removed);
+});
+
+test("the backup voice says so, under the player (SHE-253)", async () => {
+  const notes = ({ player }) => player.children.filter((c) => c.className === "reply-audio-note").map((c) => c.textContent);
+  assert.deepEqual(notes(await run(ok(200, { "X-Speech-Backup": "1" }))), ["Backup voice (Google Gemini)."]);
+  assert.deepEqual(notes(await run(ok(200, { "X-Speech-Backup": "0" }))), []);
 });

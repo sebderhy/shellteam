@@ -38,6 +38,7 @@ import {
   expandFileReferences,
   safeFileApiPath,
 } from "./lib/history.mjs";
+import { forPage } from "./lib/page-view.mjs";
 import {
   loadModel,
   saveModel,
@@ -182,12 +183,13 @@ function broadcast(obj) {
   delegationBroker.handleWorkerEvent(obj).catch((err) => {
     console.error("[delegation-broker] Failed to handle worker event:", err.message);
   });
-  const data = JSON.stringify(obj);
+  const page = JSON.stringify(forPage(obj)); // the broker reads results: it gets them whole
+  let whole = null;
   for (const ws of browserSockets) {
     const wantsBroker = ws._clientType === "broker";
     if (isBrokerPayload(obj) && !wantsBroker) continue;
     if (isBrokerPayload(obj) && wantsBroker && !ws._brokerSlots?.has(obj.slot)) continue;
-    if (ws.readyState === 1) ws.send(data);
+    if (ws.readyState === 1) ws.send(wantsBroker ? (whole ??= JSON.stringify(obj)) : page);
   }
 }
 // --- The browser gate (SHE-170, lib/browser-gate.mjs) ---------------------
@@ -1071,7 +1073,7 @@ chatWSS.on("connection", (ws, req) => {
   for (const s of listSlots().filter((slot) => !delegationBroker.isBrokerSlot(slot.id) || ws._clientType === "broker")) {
     const messages = getHistory(s.id);
     if (messages.length > 0) {
-      ws.send(JSON.stringify({ type: "history", messages, slot: s.id }));
+      ws.send(JSON.stringify(forPage({ type: "history", messages, slot: s.id })));
     }
   }
 
@@ -1314,7 +1316,7 @@ chatWSS.on("connection", (ws, req) => {
         // another device / by an agent) missed the history streamed at connect.
         // Reply to just this client so its background tab shows the full thread.
         if (msg.wantHistory) {
-          ws.send(JSON.stringify({ type: "history", messages: getHistory(slot), slot }));
+          ws.send(JSON.stringify(forPage({ type: "history", messages: getHistory(slot), slot })));
         }
         break;
       }

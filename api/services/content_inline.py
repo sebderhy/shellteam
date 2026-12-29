@@ -1,4 +1,4 @@
-"""Inline same-subtree image references into content-sandboxed HTML.
+"""Inline same-subtree image and sound references into content-sandboxed HTML.
 
 Documents served through the main-host file catch-all carry
 ``Content-Security-Policy: sandbox`` without ``allow-same-origin``
@@ -9,7 +9,8 @@ report's ``<img src="assets/chart.png">`` is CORS-blocked and renders broken in
 a plain browser tab (it only worked inside the cockpit panel, whose iframe is
 granted same-origin).
 
-The fix is to rewrite, at serve time, relative ``<img src>`` references that
+The fix is to rewrite, at serve time, relative ``src`` references of images and
+sounds (``<img>``, ``<audio>``, ``<source>``; SHE-251) that
 resolve INSIDE the document's own directory subtree into ``data:`` URIs.
 This deliberately does NOT touch the sandbox itself:
 
@@ -22,7 +23,7 @@ This deliberately does NOT touch the sandbox itself:
   the HTML request already passed.
 - What CAN be embedded is tightly bounded: relative refs only (no absolute
   paths, no schemes), resolved strictly under the document's own directory,
-  dotfiles denied, image extensions only, per-asset and per-document size caps.
+  dotfiles denied, image and sound extensions only, per-asset and per-document size caps.
 
 Every skipped reference is logged so a half-rendered report is diagnosable
 from ``journalctl`` alone.
@@ -39,7 +40,7 @@ from urllib.parse import unquote, urlsplit
 
 log = logging.getLogger("shellteam.content_inline")
 
-_IMG_TAG_RE = re.compile(rb"<img\b[^>]*>", re.IGNORECASE)
+_MEDIA_TAG_RE = re.compile(rb"<(?:img|audio|source)\b[^>]*>", re.IGNORECASE)
 _SRC_ATTR_RE = re.compile(
     rb"""\bsrc\s*=\s*(?P<q>["'])(?P<url>[^"']*)(?P=q)""", re.IGNORECASE
 )
@@ -55,13 +56,18 @@ _MIME_BY_EXT = {
     ".ico": "image/x-icon",
     ".bmp": "image/bmp",
     ".avif": "image/avif",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".wav": "audio/wav",
 }
 
 MAX_ASSET_BYTES = 8 * 1024 * 1024  # one oversized asset must not balloon the page
 MAX_TOTAL_BYTES = 24 * 1024 * 1024  # hard ceiling per document
 
 
-def _resolve_local_image(src: str, doc_dir: Path, home_dir: Path) -> Path | None:
+def _resolve_local_media(src: str, doc_dir: Path, home_dir: Path) -> Path | None:
     """Map a raw ``src`` value to a safe on-disk path, or None to leave it alone.
 
     Only plain relative references qualify. The resolved target must stay
@@ -91,13 +97,13 @@ def _resolve_local_image(src: str, doc_dir: Path, home_dir: Path) -> Path | None
         log.warning("Not inlining %r — dotfile path segment", src)
         return None
     if candidate.suffix.lower() not in _MIME_BY_EXT:
-        log.info("Not inlining %r — extension not in the image allowlist", src)
+        log.info("Not inlining %r — extension not in the image and sound allowlist", src)
         return None
     return candidate
 
 
-def inline_local_images(html: bytes, doc_relpath: str, home_dir: Path) -> bytes:
-    """Rewrite qualifying ``<img src>`` refs in ``html`` to ``data:`` URIs.
+def inline_local_media(html: bytes, doc_relpath: str, home_dir: Path) -> bytes:
+    """Rewrite qualifying image and sound ``src`` refs in ``html`` to ``data:`` URIs.
 
     ``doc_relpath`` is the served document's home-relative path (as
     serve_owner_file sees it). Returns the original bytes object unchanged when
@@ -139,7 +145,7 @@ def inline_local_images(html: bytes, doc_relpath: str, home_dir: Path) -> bytes:
     def _rewrite_tag(tag_match: re.Match[bytes]) -> bytes:
         def _rewrite_src(src_match: re.Match[bytes]) -> bytes:
             src = src_match.group("url").decode("utf-8", "replace")
-            target = _resolve_local_image(src, doc_dir, home_dir)
+            target = _resolve_local_media(src, doc_dir, home_dir)
             if target is None:
                 return src_match.group(0)
             data_uri = _data_uri_for(target, src)
@@ -151,10 +157,10 @@ def inline_local_images(html: bytes, doc_relpath: str, home_dir: Path) -> bytes:
 
         return _SRC_ATTR_RE.sub(_rewrite_src, tag_match.group(0), count=1)
 
-    rewritten = _IMG_TAG_RE.sub(_rewrite_tag, html)
+    rewritten = _MEDIA_TAG_RE.sub(_rewrite_tag, html)
     if budget["inlined"]:
         log.info(
-            "Inlined %d image(s) (%d bytes) into sandboxed document /%s",
+            "Inlined %d file(s) (%d bytes) into sandboxed document /%s",
             budget["inlined"], budget["total"], doc_relpath,
         )
         return rewritten

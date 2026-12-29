@@ -81,11 +81,12 @@ async def submit_feedback(
     if voice_recording and voice_recording.filename:
         audio = await voice_recording.read()
         try:
-            transcript = await stt.transcribe(
+            transcript = (await stt.transcribe(
                 audio,
                 filename=voice_recording.filename or "voice.webm",
                 content_type=voice_recording.content_type or "audio/webm",
-            )
+                dictation=True,
+            )).text
         except RuntimeError as e:
             raise HTTPException(status_code=502, detail=f"Transcription failed: {e}")
 

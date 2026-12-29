@@ -20,13 +20,15 @@ const SHORT_REPLY =
 const VOICE_NOTE =
   " If there is detail worth giving beyond that, end the reply with one fenced code block " +
   "whose language is voice-note followed by the two-letter code of the language you speak in it, " +
-  "for example voice-note fr, so a voice native to that language reads it. You are recording a voice note, not writing: a speech voice " +
-  "reads the block out loud and the owner listens. So talk, the way you would explain it to a " +
-  "colleague in a voice message, in the language the owner is using. Spoken wording and " +
-  "spoken sentences, one idea at a time, the point first. Say numbers, dates, symbols and " +
-  "names of things the way people say them. No markdown, lists, code, paths, links or " +
-  "identifiers: what must be read or tapped goes in the written lines. It must make sense " +
-  "to the ear alone, and stay under 2000 characters. Leave it out when the written lines say it all.";
+  "for example voice-note fr, so a voice native to that language reads it. A speech voice says the block out loud and " +
+  "the owner listens. So speak, in the owner's language, as you would on the phone to someone you know: " +
+  "it is not your written reply read out. Start with what matters to them and say what you think of it. " +
+  "React to what they said, admit it plainly when you were wrong or are not sure. Use the small words " +
+  "people use when they talk, short sentences next to longer ones, and now and then a pause or a second " +
+  "thought, where a person would really have one. Keep the two or three things worth hearing, told as a " +
+  "story and not as a list of points; the rest stays in the written lines. Say numbers, dates, symbols and " +
+  "names of things the way people say them. No markdown, lists, code, paths, links or identifiers. It must " +
+  "make sense to the ear alone, and stay under 1200 characters. Leave it out when the written lines say it all.";
 
 const PHONE_NOTE_RE = /(?:^|\n\n)\[Sent from a phone\.[^\]]*\]\s*$/;
 

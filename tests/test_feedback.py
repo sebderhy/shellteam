@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from api.services.stt import Transcript
 from api.services import feedback
 
 
@@ -95,7 +96,7 @@ class TestFeedbackEndpoint:
     def test_voice_only_report_is_transcribed(self, client, auth_header):
         sent = AsyncMock(return_value={"ok": True})
         with patch.object(feedback, "forward", sent), \
-             patch("api.routers.feedback.stt.transcribe", AsyncMock(return_value="the save button is broken")):
+             patch("api.routers.feedback.stt.transcribe", AsyncMock(return_value=Transcript("the save button is broken"))):
             resp = client.post(
                 "/api/feedback",
                 headers=auth_header,

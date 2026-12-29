@@ -241,6 +241,7 @@ gitignored — never commit values). The important ones:
 | `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` / `OPENAI_BASE_URL` | Company LLM gateway; wins over subscriptions (`session.mjs` gatewayFor, `llm_gateway.py`) |
 | `FIREWORKS_API_KEY` | Enables the Pi agent (relayed via `/internal/ai/fireworks`) |
 | `ELEVENLABS_API_KEY` | Voice input (speech-to-text) in the cockpit + feedback |
+| `GEMINI_API_KEY` | Backup for voice in and out when ElevenLabs fails (`gemini_voice.py`, SHE-253) |
 | `COMPOSIO_API_KEY` | Optional — enables Composio app integrations over MCP (off by default) |
 | `LINEAR_API_KEY` | Needed by the `linear` module (Linear MCP) |
 

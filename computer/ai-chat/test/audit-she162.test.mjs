@@ -57,7 +57,7 @@ test("another box under the same parent domain is not this box's report", () => 
   const start = app.indexOf("const ReportPanel = {");
   const end = app.indexOf("\n};", start);
   const hostname = "you-3456.you.shellteam.sh";
-  const ctx = { URL, console, window: {}, location: { hostname, origin: `https://${hostname}`, href: `https://${hostname}/` } };
+  const ctx = { URL, console, BOX: {}, window: {}, location: { hostname, origin: `https://${hostname}`, href: `https://${hostname}/` } };
   vm.createContext(ctx);
   const rp = vm.runInContext(app.slice(start, end + 3) + "\nReportPanel;", ctx);
   assert.equal(rp.isBoxReport("https://you.shellteam.sh/reports/a.html"), true);

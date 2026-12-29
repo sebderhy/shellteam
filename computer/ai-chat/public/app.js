@@ -544,8 +544,13 @@ const ReportPanel = {
     // (or relative) .html link would just load the cockpit app in the iframe.
     isBoxReport(href) {
         let u;
-        try { u = new URL(href, location.href); } catch { return false; }
+        try { u = this.resolve(href); } catch { return false; }
         if (u.origin === location.origin) return false;
+        // Reached by name on a private network: this box is that one address,
+        // not the domain around it, which is the rest of the network.
+        if (BOX.direct && BOX.appDomain !== 'localhost') {
+            return u.origin === fileBaseUrl() && /\.html?$/i.test(u.pathname);
+        }
         const here = location.hostname;
         const h = u.hostname;
         if (this.isBoxApp(u, here)) return true;
@@ -556,6 +561,17 @@ const ReportPanel = {
         const labels = here.split('.');
         const appDomain = labels.length >= 3 ? labels.slice(1).join('.') : here;
         return here.includes('.') && (h === appDomain || h.endsWith('.' + appDomain));
+    },
+
+    // A link as an absolute URL. On a box reached by name, a link to the box's
+    // own files goes to the address in use now: the sign-in belongs to it, while
+    // agents write the box's main name (or, in older chats, https with no port).
+    resolve(href) {
+        const u = new URL(href, location.href);
+        const named = BOX.direct && BOX.appDomain !== 'localhost'
+            && (u.hostname === BOX.appDomain || u.hostname === location.hostname);
+        if (!named || (u.port && u.port !== String(BOX.apiPort))) return u;
+        return Object.assign(new URL(fileBaseUrl()), { pathname: u.pathname, search: u.search, hash: u.hash });
     },
 
     // An app the agent serves on this box: `<name>.<APP_DOMAIN>` or
@@ -576,7 +592,7 @@ const ReportPanel = {
     // fall back to a new tab.
     show(url, title) {
         let abs;
-        try { abs = new URL(url, location.href).href; } catch { return; }
+        try { abs = this.resolve(url).href; } catch { return; }
         if (window.parent && window.parent !== window) {
             window.parent.postMessage({
                 source: 'shellteam-cockpit', kind: 'report-open',
@@ -2990,11 +3006,14 @@ E.messages?.addEventListener('click', async (e) => {
     btn.textContent = 'Preparing…';
     Chat.stopSpeaking();
     try {
-        const speech = await Chat.fetchSpeech(note.querySelector('.voice-note-text').textContent, note.dataset.lang);
+        // Kept on the box so a replay is free, except in a private chat, which leaves nothing.
+        const slot = sessionSlots.find(s => s.id === activeSlotId);
+        const speech = await Chat.fetchSpeech(note.querySelector('.voice-note-text').textContent, note.dataset.lang,
+            { keep: !!slot && !slot.private });
         if (!speech) throw new Error('Nothing to play in this note');
         Chat.currentAudio = speech.audio;
         btn.replaceWith(speech.audio);
-        if (speech.truncated) speech.audio.after(Chat.truncatedNote());
+        speech.audio.after(...speech.notes);
         speech.audio.play().catch((err) => console.warn('[chat] play refused:', err.message));
     } catch (err) {
         console.error('[chat] voice note failed:', err);
@@ -3390,7 +3409,7 @@ const btnMic = document.getElementById('btnMic');
 
 function updateMicAvailability() {
     // Only an explicit server verdict changes anything: sttAvailable === false
-    // hides the mic (no ElevenLabs key on the box); true restores it; an older
+    // hides the mic (no voice key on the box); true restores it; an older
     // server that never sends the field keeps today's always-visible behavior.
     if (!btnMic || S.sttAvailable === null) return;
     btnMic.classList.toggle('hidden', S.sttAvailable === false);
@@ -3439,6 +3458,15 @@ function loadAudioReplyPreference() {
 }
 loadAudioReplyPreference();
 
+// Some browsers (older iPhones) record mp4, not webm.
+const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+function recordingType() {
+    return RECORDING_TYPES.find(t => MediaRecorder.isTypeSupported(t)) || '';
+}
+function recordingName(type) {
+    return `voice.${/audio\/(\w+)/.exec(type)?.[1] || 'webm'}`;
+}
+
 function toggleRecording() {
     if (mediaRecorder && mediaRecorder.state === 'recording') {
         mediaRecorder.stop();
@@ -3446,15 +3474,14 @@ function toggleRecording() {
     }
     navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
         audioChunks = [];
-        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-            ? 'audio/webm;codecs=opus' : 'audio/webm';
-        mediaRecorder = new MediaRecorder(stream, { mimeType });
+        const mimeType = recordingType();
+        mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
         mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) audioChunks.push(e.data); };
         mediaRecorder.onstop = async () => {
             stream.getTracks().forEach(t => t.stop());
             btnMic.classList.remove('recording');
             if (audioChunks.length === 0) return;
-            const blob = new Blob(audioChunks, { type: mimeType });
+            const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || mimeType || 'audio/webm' });
             audioChunks = [];
             await transcribeAndFill(blob);
         };
@@ -3469,7 +3496,7 @@ async function transcribeAndFill(blob) {
     E.input.disabled = true;
     try {
         const form = new FormData();
-        form.append('file', blob, 'voice.webm');
+        form.append('file', blob, recordingName(blob.type));
         const resp = await fetch('/transcribe', { method: 'POST', body: form });
         if (!resp.ok) {
             const data = await resp.json().catch(() => ({}));
@@ -3481,6 +3508,7 @@ async function transcribeAndFill(blob) {
             E.input.value = text;
             E.input.dispatchEvent(new Event('input'));
             E.input.focus();
+            if (data.backup) showInfoToast('Written by the backup (Google Gemini): ElevenLabs did not answer');
         } else {
             showError('No speech detected');
         }

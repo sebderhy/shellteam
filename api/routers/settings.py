@@ -49,7 +49,8 @@ async def get_secrets(user: dict = Depends(get_current_user)) -> dict:
     ``suggestions``: ShellTeam's own keys first, then common keys with their
     usual name and where to get them."""
     return {"secrets": await asyncio.to_thread(_secret_rows),
-            "suggestions": feature_keys.suggestions() + secrets_vault.SUGGESTIONS}
+            "suggestions": feature_keys.suggestions() + [s for s in secrets_vault.SUGGESTIONS
+                                                            if not feature_keys.by_env_var(s["name"])]}
 
 
 def _secret_rows() -> list[dict]:

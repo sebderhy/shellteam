@@ -4,6 +4,7 @@ import json
 import os
 
 import httpx
+import pytest
 import respx
 
 from unittest.mock import patch
@@ -213,6 +214,82 @@ def tts_defaults():
     from api.services import tts
 
     return tts.DEFAULT_VOICE, tts.DEFAULT_MODEL
+
+
+class TestTheVoiceSoundsHuman:
+    """SHE-250: replies were read by the fast, half-price model with no voice
+    settings, and sounded like a machine."""
+
+    @respx.mock
+    def test_the_expressive_model_with_expressive_settings(self):
+        route = respx.post(url__regex=ELEVENLABS_TTS_URL_RE).mock(return_value=httpx.Response(200, content=b"mp3"))
+        env = {"ELEVENLABS_API_KEY": "el-key", "SHELLTEAM_TTS_VOICE": "", "SHELLTEAM_TTS_MODEL": ""}
+        with patch.dict(os.environ, env, clear=False):
+            with TestClient(app) as client:
+                client.post(TTS_ENDPOINT, json={"text": "Hi."}, headers=_owner_headers())
+        sent = json.loads(route.calls.last.request.content)
+        assert sent["model_id"] == "eleven_v4_turbo"
+        assert sent["voice_settings"] == {"stability": 0.45, "similarity_boost": 0.8}
+
+
+class TestAReplayIsFree:
+    """SHE-252: every press on play paid for the same note again."""
+
+    @pytest.fixture
+    def play(self, monkeypatch, tmp_path):
+        from api.services import tts
+
+        monkeypatch.setattr(tts, "SPEECH_DIR", tmp_path / "speech")
+        for name in ("SHELLTEAM_TTS_VOICE", "SHELLTEAM_TTS_VOICE_FR", "SHELLTEAM_TTS_MODEL"):
+            monkeypatch.setenv(name, "")
+        monkeypatch.setenv("ELEVENLABS_API_KEY", "el-key")
+
+        def _play(**body):
+            with TestClient(app) as client:
+                resp = client.post(TTS_ENDPOINT, json={"text": "Bonjour.", "language": "fr", "keep": True, **body},
+                                   headers=_owner_headers())
+            assert resp.status_code == 200, resp.text
+            return resp.content
+
+        return _play
+
+    @respx.mock
+    def test_the_second_play_costs_nothing_even_without_credits(self, play):
+        route = respx.post(url__regex=ELEVENLABS_TTS_URL_RE).mock(
+            side_effect=[httpx.Response(200, content=b"mp3"), httpx.Response(401, text="quota_exceeded")])
+        assert play() == play() == b"mp3"
+        assert route.call_count == 1
+
+    @respx.mock
+    def test_another_text_or_voice_is_made_again(self, play, monkeypatch):
+        route = respx.post(url__regex=ELEVENLABS_TTS_URL_RE).mock(return_value=httpx.Response(200, content=b"mp3"))
+        play()
+        play(text="Autre.")
+        monkeypatch.setenv("SHELLTEAM_TTS_VOICE_FR", "other-voice")
+        play()
+        assert route.call_count == 3
+
+    @respx.mock
+    def test_nothing_is_kept_unless_asked(self, play, tmp_path):
+        """A private chat leaves nothing on the box (SHE-244)."""
+        respx.post(url__regex=ELEVENLABS_TTS_URL_RE).mock(return_value=httpx.Response(200, content=b"mp3"))
+        play(keep=False)
+        assert not (tmp_path / "speech").exists()
+
+    @respx.mock
+    def test_owner_only_and_the_oldest_go_first(self, play, monkeypatch, tmp_path):
+        from api.services import tts
+
+        monkeypatch.setattr(tts, "SPEECH_MAX_BYTES", 6)
+        respx.post(url__regex=ELEVENLABS_TTS_URL_RE).mock(return_value=httpx.Response(200, content=b"mp3"))
+        play(text="one")
+        first = next((tmp_path / "speech").iterdir())
+        assert first.stat().st_mode & 0o777 == 0o600
+        os.utime(first, (1, 1))
+        play(text="two")
+        play(text="three")
+        assert not first.exists()
+        assert len(list((tmp_path / "speech").iterdir())) == 2
 
 
 class TestVoiceForTheLanguage:

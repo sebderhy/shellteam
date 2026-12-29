@@ -5,6 +5,39 @@ All notable changes to ShellTeam are documented here. Format:
 
 ## [Unreleased]
 
+## [0.1.74] - 2026-12-29
+
+### Added
+- **A backup for voice.** With a Google Gemini key (`GEMINI_API_KEY`, or
+  Settings → Secrets), the mic and voice notes keep working when ElevenLabs is
+  out of credits, down or not set up, and ShellTeam tells you when it used it.
+  Use a paid Google plan: on the free one, Google uses what you say to improve
+  its products (SHE-253).
+
+### Changed
+- **Voice notes sound like a person.** They are read by ElevenLabs' expressive
+  v4 generation, and the agent now tells you about its work as it would on the
+  phone instead of reciting its written reply. `SHELLTEAM_TTS_MODEL` and
+  `SHELLTEAM_TTS_VOICE_FR` change the voice (SHE-250).
+- **Playing a voice note again is free.** Its audio is kept on your machine
+  (200 MB at most), except in a private chat (SHE-252).
+
+### Fixed
+- **Reports open beside the chat on a `--lan-host` box.** On a machine opened
+  by name on a private network, a report link opened a new tab, without the
+  Comment and Edit buttons. It now opens in the side panel like everywhere
+  else (SHE-255).
+- **The Agents page opens again when a chat holds huge tool output.** One chat
+  whose tools had printed audio files as text could keep the whole page
+  reconnecting forever. The page now gets only what it can show, which also
+  makes it open faster (SHE-254).
+- **Sounds in a report play.** A report with an audio file next to it showed
+  players that did nothing (SHE-251).
+- **Dictated messages read cleanly.** The mic no longer writes every "um",
+  stutter and false start, and hears words better (ElevenLabs Scribe v3).
+  Recordings an agent transcribes for you stay word for word. The mic also
+  works in browsers that record mp4 instead of webm (SHE-249).
+
 ## [0.1.73] - 2026-12-22
 
 ### Changed
