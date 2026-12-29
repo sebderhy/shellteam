@@ -7,6 +7,7 @@
 //
 // Usage: PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs node scripts/qa/lan-host-reports-e2e.mjs
 //   CHROME: a Chromium binary. SHOTS: a folder for screenshots.
+//   NGINX_BIN, NGINX_MIME: as for install.sh, on a machine without root.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -29,7 +30,7 @@ writeFileSync(report, "<!doctype html><meta charset=utf-8><title>Plan</title><h1
 const [API, CP, GATE, STEEL] = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
 const TOKEN = "qa-owner-token-0123456789abcdef0123456789";
 writeFileSync(join(W, "nginx.conf"), readFileSync(join(ROOT, "deploy/nginx/shellteam.conf"), "utf8")
-  .replaceAll("@HOME@", H).replaceAll("@STATE@", state).replaceAll("@MIME@", "/etc/nginx/mime.types")
+  .replaceAll("@HOME@", H).replaceAll("@STATE@", state).replaceAll("@MIME@", process.env.NGINX_MIME || "/etc/nginx/mime.types")
   .replaceAll("@FILES_SOCKET@", sock).replace(/^daemon .*/m, "daemon off;"));
 writeFileSync(join(W, "env"), "");
 // The control plane fills anything unset from the repo's .env: blank every key,
@@ -48,7 +49,7 @@ const run = (cmd, args, cwd, extra = {}) => {
   return p;
 };
 const procs = [
-  run(existsSync("/usr/sbin/nginx") ? "/usr/sbin/nginx" : "nginx", ["-c", join(W, "nginx.conf")], W),
+  run(process.env.NGINX_BIN || (existsSync("/usr/sbin/nginx") ? "/usr/sbin/nginx" : "nginx"), ["-c", join(W, "nginx.conf")], W),
   run("uv", ["run", "--no-sync", "uvicorn", "api.main:app", "--host", "127.0.0.1", "--port", String(API)], ROOT),
   run(process.execPath, ["server.mjs"], join(ROOT, "computer/ai-chat"), { PORT: String(CP) }),
 ];

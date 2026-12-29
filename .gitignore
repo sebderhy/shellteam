@@ -4,6 +4,8 @@ __pycache__/
 *.pyc
 .venv/
 node_modules/
+.npm-new.*/
+.npm-old.*/
 shellteam-data/
 DO_NOT_COMMIT/
 DONOTCOMMIT/

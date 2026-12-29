@@ -5,6 +5,22 @@ All notable changes to ShellTeam are documented here. Format:
 
 ## [Unreleased]
 
+## [0.1.75] - 2026-12-29
+
+### Fixed
+- **Updating works on a machine without root and with its home on NFS.** The
+  installer keeps the Node your services already use, even when an old one comes
+  first in PATH. New dependencies are installed beside the current ones and
+  swapped in, so a running cockpit no longer makes the update fail halfway
+  (SHE-256).
+- **`--lan-host` keeps the names of an earlier run** instead of replacing them
+  (SHE-256).
+- **The installer says what went wrong, and what works on your machine.** No
+  `sudo` hint on an install without root, and a browser that cannot start is
+  announced first, with the exact request for your IT team (SHE-256).
+- Antigravity installs again: the pinned checksum of its installer matches the
+  current one, reviewed (SHE-256).
+
 ## [0.1.74] - 2026-12-29
 
 ### Added

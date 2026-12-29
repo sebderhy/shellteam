@@ -162,11 +162,24 @@ node_too_old() {
     command -v node >/dev/null 2>&1 || return 0
     node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 19) ? 1 : 0)'
 }
+# A re-run keeps the Node the services already run on: without root that is one
+# unpacked under the home, and a login shell finds the system's old one first
+# (SHE-256).
+use_recorded_node() {
+    local unit="$HOME/.config/systemd/user/shellteam-ai-chat.service" recorded old_path="$PATH"
+    [ -f "$unit" ] && node_too_old || return 0
+    recorded="$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$unit" | head -1)"
+    [ -x "$recorded" ] || return 0
+    PATH="$(dirname "$recorded"):$PATH"
+    if node_too_old; then PATH="$old_path"; return 0; fi
+    log "Using the Node this install already runs on: $recorded (the one in PATH is too old)."
+}
+use_recorded_node
 UV_VERSION=0.12.1
 UV_INSTALL_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh"
 UV_INSTALL_SHA256=d3f5412d38c99f9d024901843bf98206f0d2c6dbe64df40d0b740e2751ca62c1
 ANTIGRAVITY_INSTALL_URL="https://antigravity.google/cli/install.sh"
-ANTIGRAVITY_INSTALL_SHA256=ee1ea43ce4e9e56356c4ab6dad907ef357ae4bdfcaadb682735909fb57c9c640
+ANTIGRAVITY_INSTALL_SHA256=588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5
 
 # ── --plan: the executable version of docs/FOOTPRINT.md ───────────────────────
 # Prints every change the given flag combination would make, evaluated against
@@ -470,6 +483,25 @@ other_login_accounts() {
         '$3 >= 1000 && $3 < 65000 && $1 != me && $7 !~ /(nologin|false)$/ { n++ } END { print n + 0 }'
 }
 
+# The browser refuses to run on a Docker network other containers can reach.
+# Some machines cannot make a closed one, and fixing that takes root: say it
+# first, with the exact request, instead of at the end (SHE-256). Only a
+# warning: everything else installs without the browser.
+warn_if_browser_cannot_start() {
+    local err net=shellteam-browser-check
+    [ "$(docker network inspect -f '{{index .Options "com.docker.network.bridge.enable_icc"}}' shellteam-browser-net 2>/dev/null)" = false ] && return 0
+    if err="$(docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false "$net" 2>&1 >/dev/null)"; then
+        docker network rm "$net" >/dev/null || warn "Could not remove the Docker network $net (a test network): docker network rm $net"
+        return 0
+    fi
+    warn "The browser will not start on this machine: Docker cannot make a network closed to other containers."
+    warn "  Docker says: $err"
+    case "$err" in *br_netfilter*)
+        warn "  Ask your IT team, as root:  modprobe br_netfilter && echo br_netfilter > /etc/modules-load.d/br_netfilter.conf"
+        warn "  Then re-run the installer. Everything else installs without it." ;;
+    esac
+}
+
 # ── --no-root: say everything that is missing BEFORE touching anything ────────
 # A machine without root cannot have its gaps filled by apt, so the installer
 # checks every requirement up front and lists them together, instead of dying
@@ -497,11 +529,14 @@ preflight_no_root() {
             || problems+=("The browser module needs a Docker you can use without root (rootless Docker, or membership of the docker group): 'docker info' does not answer.") ;;
     esac
     if [ "${#problems[@]}" -gt 0 ]; then
-        warn "This machine is not ready for ShellTeam yet. Nothing was changed. Missing:"
+        warn "This machine is not ready for ShellTeam $(git -C "$REPO" describe --tags 2>/dev/null || true) yet. Nothing was changed. Missing:"
         for c in "${problems[@]}"; do printf '     - %s\n' "$c" >&2; done
         die "Fix the ${#problems[@]} point(s) above (your IT team can install the system ones), then re-run ./install.sh --no-root."
     fi
     log "No-root install: every requirement is present; nothing below asks for root."
+    case ",$REQUESTED_MODULES,$(saved_env MODULES)," in *,browser,*)
+        [ "$PLAN_ONLY" = 1 ] || warn_if_browser_cannot_start ;;
+    esac
 }
 if [ "$NO_ROOT" = 1 ]; then
     preflight_no_root
@@ -805,9 +840,37 @@ if ! ( cd "$REPO" && "$UV" sync --frozen 2>&1 | tee /tmp/shellteam-uv-sync.log >
 fi
 
 # ── 5. ai-chat Node deps ──────────────────────────────────────────────────────
+# Installed beside the current ones, then swapped in: the running cockpit keeps
+# its files until it restarts, and a failed npm leaves it whole. `npm ci` in
+# place deletes them first, which on NFS fails halfway on the ones it has open
+# (SHE-256). Renaming works there.
+remove_old_cockpit_deps() {
+    local dir
+    for dir in "$REPO"/computer/ai-chat/.npm-old.* "$REPO"/computer/ai-chat/.npm-new.*; do
+        [ -e "$dir" ] || continue
+        rm -rf "$dir" 2>/dev/null || log "  $dir is still in use; the next run removes it."
+    done
+}
+install_cockpit_deps() {
+    local chat="$REPO/computer/ai-chat" new old
+    remove_old_cockpit_deps
+    new="$(mktemp -d "$chat/.npm-new.XXXXXX")"
+    cp "$chat/package.json" "$chat/package-lock.json" "$new/"
+    if ! ( cd "$new" && npm ci --omit=dev --no-audit --no-fund ); then
+        rm -rf "$new"
+        die "npm could not install the cockpit's dependencies (its output is above). The ones in use were not touched."
+    fi
+    if [ -e "$chat/node_modules" ]; then
+        old="$(mktemp -d "$chat/.npm-old.XXXXXX")"
+        mv "$chat/node_modules" "$old/node_modules"
+    fi
+    mv "$new/node_modules" "$chat/node_modules"
+    rm -rf "$new"
+    [ -z "${old:-}" ] || rm -rf "$old" 2>/dev/null || log "  The previous dependencies are still in use; they are removed once the cockpit has restarted."
+}
 if [ -f "$REPO/computer/ai-chat/package.json" ]; then
     log "Installing ai-chat dependencies…"
-    ( cd "$REPO/computer/ai-chat" && npm ci --omit=dev --no-audit --no-fund )
+    install_cockpit_deps
 fi
 
 # ── 6. Coding-agent CLIs and shared-harness tools ─────────────────────────────
@@ -834,6 +897,11 @@ cli_version() {
     printf '%s' "${v:-unknown}"
 }
 
+npm_global_command() {
+    # Without root a CLI goes under ~/.local (its bin is on the cockpit's PATH).
+    if [ "$NO_ROOT" = 1 ]; then printf 'npm install -g --prefix ~/.local'; else printf 'sudo npm install -g'; fi
+}
+
 install_cli() {
     local bin="$1" pkg="$2"
     if command -v "$bin" >/dev/null 2>&1; then
@@ -847,11 +915,8 @@ install_cli() {
         # upgrade it (that would be mutating the user's tooling), so say how
         # — an unexplained model error is a much worse first run.
         log "  $bin already installed at $(command -v "$bin") — version $(cli_version "$bin"), leaving it untouched"
-        local upgrade="sudo npm install -g $pkg@latest"
-        [ "$NO_ROOT" = 1 ] && upgrade="npm install -g --prefix ~/.local $pkg@latest"
-        log "    (if a model is rejected as unknown, this CLI is likely too old: $upgrade)"
+        log "    (if a model is rejected as unknown, this CLI is likely too old: $(npm_global_command) $pkg@latest)"
     else
-        # Without root the CLI goes under ~/.local (its bin is on the cockpit's PATH).
         local npm_global=(sudo npm install -g)
         [ "$NO_ROOT" = 1 ] && npm_global=(npm install -g --prefix "$HOME/.local")
         if "${npm_global[@]}" "$pkg" 2>&1 | tee "/tmp/shellteam-npm-$bin.log" >/dev/null; then
@@ -859,7 +924,7 @@ install_cli() {
         else
             warn "  failed to install $pkg — last lines:"
             tail -3 "/tmp/shellteam-npm-$bin.log" >&2 || true
-            FAILED_TOOLS+=("$bin ($pkg)")
+            FAILED_TOOLS+=("$bin: $(npm_global_command) $pkg")
         fi
     fi
 }
@@ -869,6 +934,7 @@ install_cli() {
 # rendered PATH (AGENT_PATH below). Keep this separate from install_cli so a
 # fresh native box gets the CLI the registry actually launches.
 install_agy() {
+    rm -f /tmp/shellteam-agy-install.log
     if command -v agy >/dev/null 2>&1 || [ -x "$HOME/.local/bin/agy" ]; then
         log "  agy already installed"
     elif AGY_SCRIPT="$(fetch_pinned_installer "$ANTIGRAVITY_INSTALL_URL" "$ANTIGRAVITY_INSTALL_SHA256")" \
@@ -878,12 +944,13 @@ install_agy() {
             log "  installed Antigravity CLI (agy)"
         else
             warn "  Antigravity installer completed but $HOME/.local/bin/agy is missing"
-            FAILED_TOOLS+=("agy (https://antigravity.google/cli/install.sh)")
+            FAILED_TOOLS+=("agy (Antigravity): see https://antigravity.google/cli")
         fi
     else
-        warn "  failed to install Antigravity CLI — last lines:"
-        tail -3 "/tmp/shellteam-agy-install.log" >&2 || true
-        FAILED_TOOLS+=("agy (https://antigravity.google/cli/install.sh)")
+        warn "  failed to install the Antigravity CLI."
+        # No log: its installer was refused or not downloaded (said just above).
+        [ ! -f /tmp/shellteam-agy-install.log ] || tail -3 /tmp/shellteam-agy-install.log >&2
+        FAILED_TOOLS+=("agy (Antigravity): see https://antigravity.google/cli")
     fi
 }
 
@@ -916,7 +983,7 @@ install_gh() {
         log "  installed gh from cli.github.com"
     else
         warn "  could not install gh — the GitHub connect card won't work until you install it (https://github.com/cli/cli#installation)."
-        FAILED_TOOLS+=("gh")
+        FAILED_TOOLS+=("gh: https://github.com/cli/cli#installation")
     fi
 }
 
@@ -1081,10 +1148,15 @@ fi
 # no wildcard DNS and no Caddy. The control plane and the cockpit listen on the
 # network interface; both check the sign-in themselves. This is plain HTTP:
 # right for a company VPN, never for the open internet.
+merge_host_names() {  # merge_host_names <new> <saved>: both lists, each name once
+    printf '%s,%s' "$1" "$2" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, - | tr -d '\n'
+}
 if [ -n "$LAN_HOSTS" ]; then
     LAN_HOSTS="$(printf '%s' "$LAN_HOSTS" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
     printf '%s' "$LAN_HOSTS" | grep -Eq '^[a-z0-9.-]+(,[a-z0-9.-]+)*$' \
         || die "--lan-host takes host names separated by commas (got '$LAN_HOSTS')."
+    # Names from an earlier run stay: naming one here must not lock out another.
+    LAN_HOSTS="$(merge_host_names "$LAN_HOSTS" "$(env_val SIBLING_PORT_HOSTS)")"
     set_env SIBLING_PORT_HOSTS "$LAN_HOSTS"
     # Agents learn the box's address from APP_DOMAIN: left at localhost, every
     # link they write is dead from the laptop that opens the box (SHE-248).
@@ -1358,6 +1430,7 @@ if [ "$START_SERVICES" -eq 1 ]; then
         systemctl --user restart "$u" || warn "failed to start $u"
     done
     verify_stack
+    remove_old_cockpit_deps
 fi
 
 # ── 11b. Browser (Steel + Chromium) — provisioned when the browser module is on ─
@@ -1879,8 +1952,8 @@ warn_passwordless_sudo() {
 warn_passwordless_sudo
 
 if [ "${#FAILED_TOOLS[@]}" -gt 0 ]; then
-    warn "These coding-agent CLIs or harness tools FAILED to install: ${FAILED_TOOLS[*]}"
-    warn "  The cockpit can't use them until you install them manually (sudo npm install -g <pkg>)."
+    warn "These coding-agent CLIs or harness tools FAILED to install. The cockpit can't use them until you install them by hand:"
+    for t in "${FAILED_TOOLS[@]}"; do warn "  $t"; done
 fi
 
 # Signing in to the agents is the LAST step, and the recommended path is a

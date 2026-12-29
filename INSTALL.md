@@ -436,10 +436,15 @@ it. It calls no root command at all.
   ./install.sh --no-root --lan-host devbox,devbox.corp.example      # then open http://devbox:8000
   ```
 
+  Names from an earlier run are kept; to drop one, edit `SIBLING_PORT_HOSTS` in
+  `.env` and re-run.
+
   This is plain HTTP, gated by the token. It is right for a private network and
   wrong for a machine with a public address. If traffic leaves that network,
   put your company's TLS proxy in front instead (§4.5).
 - **Rootless Docker** works for the browser module: no docker group, no sudo.
+  The kernel module `br_netfilter` must be loaded, or the browser does not
+  start; the installer says so and gives the line to send your IT team.
   The browser's host firewall needs root and is skipped (the installer says
   so). On a machine other people can log in to, leave the browser module off:
   its local port has no sign-in.
@@ -452,7 +457,8 @@ it. It calls no root command at all.
   let you turn it on yourself and the installer tries; if not, it says so, and
   an administrator runs `loginctl enable-linger <you>` once.
 - **Updates** work the same way: the nightly update and "Restart ShellTeam"
-  re-run the installer, which stays no-root (recorded in `.env`).
+  re-run the installer, which stays no-root (recorded in `.env`). A re-run keeps the
+  Node your services already use, whatever your login shell finds first.
 
 Not available without root: `--remote` / `--domain` (Caddy and ports 80/443),
 the command log, and the browser firewall.

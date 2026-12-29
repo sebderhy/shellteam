@@ -10,7 +10,8 @@
 #   scripts/qa/shared-machine.sh
 set -u
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-NGINX="$(command -v nginx || echo /usr/sbin/nginx)"
+NGINX="${NGINX_BIN:-$(command -v nginx || echo /usr/sbin/nginx)}"
+MIME="${NGINX_MIME:-/etc/nginx/mime.types}"   # both: as install.sh, for a machine without root
 UV="$(command -v uv)"
 W="$(mktemp -d)"; H="$W/home"
 mkdir -p "$H/tmp" "$W/state"/{body,proxy,fastcgi,uwsgi,scgi} "$W/rt"
@@ -19,7 +20,7 @@ free() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));pri
 API=$(free); CP=$(free); SOCK="$W/rt/files.sock"
 T="qa-owner-token-0123456789abcdef0123456789"; S="qa-internal-secret-0123456789abcdef"
 
-sed -e "s|@HOME@|$H|g" -e "s|@STATE@|$W/state|g" -e "s|@MIME@|/etc/nginx/mime.types|g" \
+sed -e "s|@HOME@|$H|g" -e "s|@STATE@|$W/state|g" -e "s|@MIME@|$MIME|g" \
     -e "s|@FILES_SOCKET@|$SOCK|g" -e 's/^daemon .*/daemon off;/' "$REPO/deploy/nginx/shellteam.conf" > "$W/nginx.conf"
 PIDS=()
 cleanup() { for p in "${PIDS[@]}"; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done; rm -rf "$W"; }
